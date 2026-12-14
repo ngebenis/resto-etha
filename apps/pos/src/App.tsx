@@ -11,7 +11,9 @@ import { Floor } from './screens/Floor';
 import { History } from './screens/History';
 import { Login } from './screens/Login';
 import { OrderScreen } from './screens/OrderScreen';
+import { ExpensesModal } from './screens/Expenses';
 import { InventoryModal } from './screens/Inventory';
+import { ReportsModal } from './screens/Reports';
 import { PrintersModal } from './screens/Printers';
 import { ShiftModal, useShift } from './screens/Shift';
 
@@ -23,6 +25,8 @@ export default function App() {
   const [syncOpen, setSyncOpen] = useState(false);
   const [printersOpen, setPrintersOpen] = useState(false);
   const [invOpen, setInvOpen] = useState(false);
+  const [expOpen, setExpOpen] = useState(false);
+  const [repOpen, setRepOpen] = useState(false);
   const pending = useSync((s) => s.pending + s.problems);
   const { shift, reload } = useShift();
   useEffect(() => { void boot(); startSyncLoop(); }, [boot]);
@@ -57,11 +61,13 @@ export default function App() {
         <SyncBadge onClick={() => setSyncOpen(true)} />
         <span className="ml-auto text-sm text-slate-600">{me.fullName}</span>
         {can('cash_session.manage') && (
-          <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => setShiftOpen(true)}>
+          <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => { void reload(); setShiftOpen(true); }}>
             {shift === undefined ? 'Shift…' : shift ? '● Shift terbuka' : '○ Buka shift'}
           </button>
         )}
         {can('inventory.view') && <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => setInvOpen(true)}>Stok</button>}
+        {can('expense.create') && <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => setExpOpen(true)}>Pengeluaran</button>}
+        {can('report.view') && <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => setRepOpen(true)}>Laporan</button>}
         {can('printer.manage') && <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => setPrintersOpen(true)}>Printer</button>}
         {can('order.refund') && <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => { setOrderId(null); setHistory(true); }}>Riwayat</button>}
         <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => { if (pending > 0 && !confirm(`Ada ${pending} perubahan offline yang belum tersinkron. Perubahan tetap tersimpan di perangkat dan terkirim saat Anda masuk lagi. Keluar sekarang?`)) return; void logout(); }}>Keluar</button>
@@ -70,6 +76,8 @@ export default function App() {
         {orderId ? <OrderScreen orderId={orderId} onBack={() => setOrderId(null)} /> : history ? <History onOpen={setOrderId} onBack={() => setHistory(false)} /> : <Floor onOpenTable={openTable} />}
       </main>
       {shiftOpen && shift !== undefined && <ShiftModal shift={shift} onClose={() => setShiftOpen(false)} onChanged={reload} />}
+      {expOpen && <ExpensesModal onClose={() => { setExpOpen(false); void reload(); }} />}
+      {repOpen && <ReportsModal onClose={() => setRepOpen(false)} />}
       {invOpen && <InventoryModal onClose={() => setInvOpen(false)} />}
       {printersOpen && <PrintersModal onClose={() => setPrintersOpen(false)} />}
       {syncOpen && <SyncModal onClose={() => setSyncOpen(false)} />}

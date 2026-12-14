@@ -1,4 +1,5 @@
 import './env';
+import { randomUUID } from 'crypto';
 import { Pool } from 'pg';
 import { AppConfig, loadConfig } from '../src/config';
 import { migrateDown, migrateUp } from '../src/db/migrator';
@@ -23,7 +24,7 @@ afterAll(async () => {
 
 describe('migrasi & constraint pada database kosong', () => {
   it('up -> seed (dua kali, idempotent) -> down -> up', async () => {
-    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds', '0003_sync', '0004_printing', '0005_inventory']);
+    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds', '0003_sync', '0004_printing', '0005_inventory', '0006_expenses']);
     expect(await migrateUp(pool)).toEqual([]);
     await seed(pool, cfg);
     await seed(pool, cfg);
@@ -31,6 +32,8 @@ describe('migrasi & constraint pada database kosong', () => {
     expect((await pool.query('SELECT count(*)::int n FROM roles')).rows[0].n).toBe(7);
     expect((await pool.query('SELECT count(*)::int n FROM units_of_measure')).rows[0].n).toBe(5);
     expect((await pool.query('SELECT count(*)::int n FROM users')).rows[0].n).toBe(4);
+    expect(await migrateDown(pool)).toBe('0006_expenses');
+    expect((await pool.query(`SELECT count(*)::int n FROM information_schema.tables WHERE table_name='expenses'`)).rows[0].n).toBe(0);
     expect(await migrateDown(pool)).toBe('0005_inventory');
     expect(await migrateDown(pool)).toBe('0004_printing');
     expect((await pool.query(`SELECT count(*)::int n FROM information_schema.tables WHERE table_name IN ('printers','print_jobs')`)).rows[0].n).toBe(0);
@@ -39,8 +42,26 @@ describe('migrasi & constraint pada database kosong', () => {
     expect((await pool.query(`SELECT count(*)::int n FROM information_schema.tables WHERE table_name='refunds'`)).rows[0].n).toBe(0);
     expect(await migrateDown(pool)).toBe('0001_init');
     expect((await pool.query(`SELECT count(*)::int n FROM information_schema.tables WHERE table_schema='public' AND table_name <> 'schema_migrations'`)).rows[0].n).toBe(0);
-    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds', '0003_sync', '0004_printing', '0005_inventory']);
+    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds', '0003_sync', '0004_printing', '0005_inventory', '0006_expenses']);
     await seed(pool, cfg);
+  });
+
+  it('constraint expenses: laci wajib shift, nominal > 0, tolak/void wajib alasan', async () => {
+    const store = (await pool.query('SELECT id FROM stores')).rows[0].id;
+    const cat = (await pool.query('SELECT id FROM expense_categories LIMIT 1')).rows[0].id;
+    const user = (await pool.query('SELECT id FROM users LIMIT 1')).rows[0].id;
+    const ins = (over: Record<string, unknown>) => {
+      const row = { id: randomUUID(), store_id: store, category_id: cat, expense_date: '2026-01-01', description: 'bensin', amount: 1000, source: 'OTHER', status: 'APPROVED', created_by: user, approved_by: user, ...over };
+      const k = Object.keys(row);
+      return pool.query(`INSERT INTO expenses(${k.join(',')}) VALUES (${k.map((_, i) => `$${i + 1}`).join(',')})`, Object.values(row));
+    };
+    await expect(ins({ source: 'CASH_DRAWER' })).rejects.toMatchObject({ code: '23514' });
+    await expect(ins({ amount: 0 })).rejects.toMatchObject({ code: '23514' });
+    await expect(ins({ status: 'REJECTED', approved_by: null })).rejects.toMatchObject({ code: '23514' });
+    await expect(ins({ status: 'VOIDED' })).rejects.toMatchObject({ code: '23514' });
+    await expect(ins({ status: 'APPROVED', approved_by: null })).rejects.toMatchObject({ code: '23514' });
+    await ins({});
+    await pool.query('DELETE FROM expenses');
   });
 
   it('constraint printing: port/kertas tidak valid, stasiun hanya untuk dapur, cetak ulang wajib alasan', async () => {

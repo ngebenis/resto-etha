@@ -1,0 +1,119 @@
+import { useCallback, useEffect, useState } from 'react';
+import { formatRupiah } from '@resto/shared';
+import { api, uuid } from '../lib/api';
+import { useApp } from '../lib/store';
+import { Modal, TextPrompt } from '../lib/ui';
+
+interface Category { id: string; name: string; isActive: boolean; isSample: boolean }
+interface Expense { id: string; date: string; categoryName: string; description: string; amount: number; source: 'CASH_DRAWER' | 'OTHER'; receiptRef: string | null; status: string; rejectReason: string | null; voidReason: string | null; createdByName: string; approvedByName: string | null }
+
+const STATUS: Record<string, [string, string]> = {
+  PENDING_APPROVAL: ['Menunggu persetujuan', 'bg-amber-100 text-amber-900'], APPROVED: ['Disetujui', 'bg-emerald-100 text-emerald-900'],
+  REJECTED: ['Ditolak', 'bg-red-100 text-red-800'], VOIDED: ['Dibatalkan', 'bg-slate-200 text-slate-700'],
+};
+const SOURCE: Record<string, string> = { CASH_DRAWER: 'Kas laci shift', OTHER: 'Sumber lain (bukan laci)' };
+
+export function ExpensesModal({ onClose }: { onClose: () => void }) {
+  const { can, fail, notify, tick } = useApp();
+  const canApprove = can('expense.approve');
+  const [items, setItems] = useState<Expense[]>([]);
+  const [cats, setCats] = useState<Category[]>([]);
+  const [limit, setLimit] = useState<number | null>(null);
+  const [filter, setFilter] = useState('');
+  const [prompt, setPrompt] = useState<null | { kind: 'reject' | 'void'; id: string }>(null);
+  const [f, setF] = useState({ categoryId: '', amount: '', description: '', source: 'CASH_DRAWER', date: '', receiptRef: '' });
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const [e, c, s] = await Promise.all([
+        api.get<Expense[]>(`/expenses${filter ? `?status=${filter}` : ''}`), api.get<Category[]>('/expenses/categories'), api.get<{ approvalLimit: number | null }>('/expenses/settings'),
+      ]);
+      setItems(e); setCats(c.filter((x) => x.isActive)); setLimit(s.approvalLimit);
+    } catch (err) { fail(err); }
+  }, [filter, fail]);
+  useEffect(() => { void load(); }, [load, tick]);
+
+  const act = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); notify(ok); await load(); return true; } catch (e) { fail(e); return false; } };
+  const amount = Number(f.amount.replace(/\D/g, ''));
+  const valid = f.categoryId && amount > 0 && f.description.trim().length >= 3;
+
+  const submit = async () => {
+    setBusy(true);
+    const ok = await act(() => api.post('/expenses', {
+      id: uuid(), categoryId: f.categoryId, amount, description: f.description.trim(), source: f.source,
+      ...(f.source === 'OTHER' && f.date ? { date: f.date } : {}), ...(f.receiptRef.trim() ? { receiptRef: f.receiptRef.trim() } : {}),
+    }), 'Pengeluaran dicatat');
+    setBusy(false);
+    if (ok) setF({ ...f, amount: '', description: '', receiptRef: '', date: '' });
+  };
+
+  return (
+    <Modal title="Pengeluaran" onClose={onClose} wide>
+      <p className="mb-3 rounded-lg bg-amber-50 p-2 text-sm text-amber-900">
+        Pengeluaran dari <strong>kas laci</strong> mengurangi uang yang seharusnya ada saat tutup shift. Pengeluaran sumber lain tidak memengaruhi kas shift. Kategori di bawah masih contoh.
+        {limit === null ? ' Batas persetujuan belum diatur (semua langsung disetujui).' : ` Di atas ${formatRupiah(limit)} oleh non-penyetuju menunggu persetujuan.`}
+      </p>
+
+      <fieldset className="mb-4 grid grid-cols-2 gap-2 rounded-xl border border-slate-200 p-3 md:grid-cols-3">
+        <legend className="px-1 text-sm font-semibold">Catat pengeluaran</legend>
+        <select aria-label="Kategori" className="rounded-lg border border-slate-300 p-2" value={f.categoryId} onChange={(e) => setF({ ...f, categoryId: e.target.value })}>
+          <option value="">Pilih kategori…</option>{cats.map((c) => <option key={c.id} value={c.id}>{c.name}{c.isSample ? ' (contoh)' : ''}</option>)}
+        </select>
+        <input aria-label="Nominal" className="rounded-lg border border-slate-300 p-2" placeholder="Nominal (Rp)" inputMode="numeric" value={f.amount ? new Intl.NumberFormat('id-ID').format(amount) : ''} onChange={(e) => setF({ ...f, amount: e.target.value })} />
+        <select aria-label="Sumber dana" className="rounded-lg border border-slate-300 p-2" value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })}>
+          {Object.entries(SOURCE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
+        <input aria-label="Keterangan" className="col-span-2 rounded-lg border border-slate-300 p-2 md:col-span-1" placeholder="Keterangan (min. 3 huruf)" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
+        <input aria-label="No. nota / bukti" className="rounded-lg border border-slate-300 p-2" placeholder="No. nota / bukti (opsional)" value={f.receiptRef} onChange={(e) => setF({ ...f, receiptRef: e.target.value })} />
+        {f.source === 'OTHER'
+          ? <input aria-label="Tanggal" type="date" className="rounded-lg border border-slate-300 p-2" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+          : <span className="self-center text-sm text-slate-500">Tanggal: hari ini</span>}
+        <button className="btn btn-primary col-span-2 md:col-span-3" disabled={!valid || busy} onClick={submit}>{busy ? 'Menyimpan…' : 'Simpan pengeluaran'}</button>
+      </fieldset>
+
+      <div className="mb-2 flex items-center gap-2">
+        <label className="text-sm text-slate-600" htmlFor="exp-filter">Tampilkan</label>
+        <select id="exp-filter" className="rounded-lg border border-slate-300 p-2" value={filter} onChange={(e) => setFilter(e.target.value)}>
+          <option value="">Semua</option>{Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v[0]}</option>)}
+        </select>
+        {canApprove && <button className="btn btn-ghost ml-auto !min-h-10 text-sm" onClick={() => setPrompt({ kind: 'reject', id: 'limit' })}>Atur batas persetujuan</button>}
+      </div>
+
+      <ul className="divide-y divide-slate-100">
+        {items.length === 0 && <li className="p-3 text-slate-500">Belum ada pengeluaran.</li>}
+        {items.map((e) => (
+          <li key={e.id} className="flex flex-wrap items-center gap-2 py-2">
+            <div className="mr-auto">
+              <div className="font-semibold">{e.description} <span className={`ml-1 rounded-full px-2 py-0.5 text-xs ${STATUS[e.status]?.[1]}`}>{STATUS[e.status]?.[0] ?? e.status}</span></div>
+              <div className="text-sm text-slate-600">
+                {e.date} · {e.categoryName} · {SOURCE[e.source]} · oleh {e.createdByName}{e.receiptRef && ` · nota ${e.receiptRef}`}
+                {e.rejectReason && ` · ditolak: ${e.rejectReason}`}{e.voidReason && ` · batal: ${e.voidReason}`}
+              </div>
+            </div>
+            <strong className="tabular-nums">{formatRupiah(e.amount)}</strong>
+            {canApprove && e.status === 'PENDING_APPROVAL' && <>
+              <button className="btn btn-primary !min-h-9 !px-3 text-sm" onClick={() => act(() => api.post(`/expenses/${e.id}/approve`), 'Pengeluaran disetujui')}>Setujui</button>
+              <button className="btn btn-ghost !min-h-9 !px-3 text-sm" onClick={() => setPrompt({ kind: 'reject', id: e.id })}>Tolak</button>
+            </>}
+            {canApprove && e.status === 'APPROVED' && <button className="btn btn-ghost !min-h-9 !px-3 text-sm" onClick={() => setPrompt({ kind: 'void', id: e.id })}>Batalkan</button>}
+          </li>
+        ))}
+      </ul>
+
+      {prompt?.id === 'limit' && (
+        <TextPrompt title="Batas persetujuan" label="Nominal batas (Rp), atau ketik 'off' untuk tanpa batas" confirmText="Simpan" minLength={1} initial={limit === null ? 'off' : String(limit)} onClose={() => setPrompt(null)}
+          onSubmit={async (v) => {
+            const t = v.trim().toLowerCase();
+            const val = t === 'off' ? null : Number(t.replace(/\D/g, ''));
+            if (val !== null && (!Number.isFinite(val) || t === '')) return;
+            if (await act(() => api.put('/expenses/settings', { approvalLimit: val }), 'Batas persetujuan disimpan')) setPrompt(null);
+          }} />
+      )}
+      {prompt && prompt.id !== 'limit' && (
+        <TextPrompt title={prompt.kind === 'reject' ? 'Tolak pengeluaran' : 'Batalkan pengeluaran'} label="Alasan" confirmText={prompt.kind === 'reject' ? 'Tolak' : 'Batalkan'} onClose={() => setPrompt(null)}
+          onSubmit={async (reason) => { if (await act(() => api.post(`/expenses/${prompt.id}/${prompt.kind}`, { reason }), prompt.kind === 'reject' ? 'Pengeluaran ditolak' : 'Pengeluaran dibatalkan')) setPrompt(null); }} />
+      )}
+    </Modal>
+  );
+}

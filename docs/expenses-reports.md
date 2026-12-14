@@ -1,0 +1,50 @@
+# Pengeluaran & Laporan (Fase 9)
+
+Cakupan: pengeluaran operasional, dashboard, dan laporan. **HR/absensi/payroll belum dikerjakan.**
+Laporan dibaca langsung dari tabel transaksi sumber (tidak ada tabel agregat), sehingga selalu dapat direkonsiliasi.
+
+## Pengeluaran
+
+- Kategori dapat dikelola (permission `expense.approve`). Lima kategori awal adalah **contoh** (`is_sample`): BBM, Keperluan kecil, Live music, Pengamen, Operasional lainnya.
+- Sumber dana:
+  - `CASH_DRAWER` — diambil dari laci. Wajib ada shift terbuka milik pencatat, tanggal selalu hari ini, dan **mengurangi kas yang seharusnya ada** saat tutup shift.
+  - `OTHER` — sumber lain (kas besar/transfer). Boleh bertanggal mundur, tidak boleh masa depan, tidak memengaruhi kas shift.
+- Batas persetujuan (`stores.expense_approval_limit`) **default kosong = tidak ada persetujuan**. Jika diisi, pengeluaran di atas batas oleh pengguna tanpa `expense.approve` berstatus `PENDING_APPROVAL` dan tidak dihitung di kas maupun laporan sampai disetujui.
+- Status: `PENDING_APPROVAL → APPROVED | REJECTED`; `APPROVED → VOIDED`. Pengeluaran tidak pernah dihapus. Tolak/batalkan wajib alasan.
+- Pengeluaran laci hanya bisa dibatalkan selama shift terkait masih terbuka (setelah ditutup, angka tutup kas sudah final).
+- Uang laci tidak boleh menjadi negatif (`INSUFFICIENT_CASH`); dicek dengan kunci baris shift sehingga dua pencatatan bersamaan tidak lolos bersamaan.
+- Semua aksi tercatat di audit log. Kirim ulang `id` yang sama aman (idempoten).
+- Bukti: hanya kolom teks `receiptRef` (no. nota). **Unggah lampiran belum ada.**
+
+## Definisi KPI (berlaku untuk dashboard dan semua laporan)
+
+| Istilah | Definisi |
+|---|---|
+| Hari bisnis | Tanggal menurut zona waktu toko (`stores.timezone`, default Asia/Jakarta), bukan UTC |
+| Order dihitung | Status `PAID`, pada tanggal `closed_at` (order dibayar) |
+| Kotor | Jumlah subtotal item (item batal tidak termasuk), sebelum diskon/service/pajak |
+| Total | Kotor − diskon + service + pajak (yang ditagih) |
+| Refund | `orders.refunded_amount`, **dikaitkan ke tanggal penjualan asal** pada laporan penjualan |
+| Bersih | Total − refund. **Bukan laba** (belum ada HPP) |
+| Pembayaran | Hanya pembayaran `VERIFIED` untuk order yang dihitung; ada baris rekonsiliasi total order vs pembayaran |
+| Penjualan produk | `order_items.line_total` item tidak batal; diskon tingkat order tidak dialokasikan ke item |
+| Kasir | Pengguna yang mencatat pembayaran |
+| Batal & refund | Order batal, item terkirim yang dibatalkan, dan refund — refund di sini menurut **tanggal refund dibuat** |
+| Pengeluaran | Hanya `APPROVED`, menurut `expense_date`; yang pending/ditolak/dibatalkan dilaporkan terpisah |
+| Shift | Shift tertutup menurut tanggal tutup, dari snapshot saat ditutup |
+
+Rentang tanggal maksimal 366 hari; format `YYYY-MM-DD` dan harus tanggal kalender yang ada.
+
+## Endpoint (`report.view` kecuali dicatat)
+
+`GET /reports/dashboard?date=` · `/sales` · `/products?by=product|category` · `/payments` · `/cashiers` · `/voids` · `/expenses` · `/shifts` · `/purchasing` · `/inventory` (semua dengan `from`/`to`).
+Pengeluaran: `/expenses` (+ `/categories`, `/settings`, `/:id/approve|reject|void`) dengan `expense.create` / `expense.approve`.
+
+## Keputusan yang perlu dikonfirmasi owner
+
+1. Pengeluaran laci mengurangi kas seharusnya saat tutup shift (pilihan saya; mengubah rumus tutup shift dan batas refund tunai).
+2. Angka batas persetujuan pengeluaran (sengaja tidak diisi).
+3. Penyetuju boleh menyetujui pengeluarannya sendiri.
+4. Refund dilaporkan pada tanggal penjualan asal (laporan penjualan) dan tanggal refund (laporan batal).
+5. Kategori pengeluaran final.
+6. Tanpa angka laba sampai HPP/resep ditetapkan.

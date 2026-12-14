@@ -11,7 +11,7 @@
 | 6 Offline-first | ✅ sebagian | Outbox + sync idempotent + penanganan konflik, teruji di browser dengan API benar-benar dimatikan (lihat `docs/offline.md`). **Penyimpanan lokal memakai IndexedDB, bukan SQLite/Capacitor (deviasi dari CLAUDE.md §3.1); belum ada APK; belum diuji di tablet Android nyata** |
 | 7 Printer | ✅ sebagian | Struk + tiket dapur ESC/POS via LAN dari server, antrean + retry + cetak ulang diaudit, UI konfigurasi (lihat `docs/printing.md`). **Belum diuji dengan printer fisik; Bluetooth/USB belum ada** |
 | 8 Inventory | ✅ sebagian | Bahan, konversi satuan, saldo awal/opname, waste, koreksi, kartu stok, stok minimum, supplier, PO + penerimaan (lihat `docs/inventory.md`). **Belum: resep/BOM, pengurangan stok saat penjualan, valuasi** — menunggu keputusan owner |
-| 9 Expenses/Report/HR | ❌ | |
+| 9 Expenses/Report/HR | ✅ sebagian | Pengeluaran (laci/sumber lain, batas persetujuan opsional, void), dashboard & laporan penjualan/produk/pembayaran/kasir/batal-refund/pengeluaran/shift/pembelian/stok sebagai modal POS (lihat `docs/expenses-reports.md`). **Belum: HR/absensi/payroll, dashboard admin terpisah, lampiran bukti, export CSV, laba (butuh HPP)** |
 | 10 Hardening | ❌ | Backup/restore script **sudah diuji lokal**; security review, performance test, SOP belum |
 | Capacitor/APK | ❌ | POS saat ini web app (PWA belum) |
 

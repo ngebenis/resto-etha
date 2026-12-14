@@ -10,11 +10,11 @@ const ROLE_DEFS: Record<string, { name: string; perms: Permission[] }> = {
   SUPERVISOR: {
     name: 'Supervisor',
     perms: ['table.view', 'menu.view', 'order.create', 'order.update', 'order.cancel_item', 'order.discount', 'order.move_table', 'order.refund',
-      'kitchen.view', 'payment.cash', 'payment.qris.verify', 'cash_session.manage', 'report.view', 'print.reprint', 'inventory.view', 'inventory.waste', 'inventory.approve'],
+      'kitchen.view', 'payment.cash', 'payment.qris.verify', 'cash_session.manage', 'report.view', 'print.reprint', 'inventory.view', 'inventory.waste', 'inventory.approve', 'expense.create', 'expense.approve'],
   },
   CASHIER: {
     name: 'Cashier',
-    perms: ['table.view', 'menu.view', 'order.create', 'order.update', 'order.move_table', 'kitchen.view', 'payment.cash', 'payment.qris.verify', 'cash_session.manage', 'print.reprint'],
+    perms: ['table.view', 'menu.view', 'order.create', 'order.update', 'order.move_table', 'kitchen.view', 'payment.cash', 'payment.qris.verify', 'cash_session.manage', 'print.reprint', 'expense.create'],
   },
   KITCHEN: { name: 'Kitchen', perms: ['kitchen.view', 'kitchen.update', 'menu.view', 'table.view'] },
   INVENTORY: { name: 'Inventory', perms: ['menu.view', 'inventory.view', 'inventory.manage', 'inventory.waste'] },
@@ -82,6 +82,9 @@ export async function seed(pool: Pool, cfg: AppConfig, log: (m: string) => void 
       await upsertUser(c, store, roleIds.CASHIER, 'kasir', 'Kasir (demo)', 'demo123');
       await upsertUser(c, store, roleIds.KITCHEN, 'dapur', 'Dapur (demo)', 'demo123');
       await seedSampleMenu(c, store, station);
+      for (const n of ['BBM', 'Keperluan kecil', 'Live music', 'Pengamen', 'Operasional lainnya']) {
+        await c.query('INSERT INTO expense_categories(store_id, name, is_sample) VALUES ($1,$2,true) ON CONFLICT (store_id, name) DO NOTHING', [store, n]);
+      }
       log('seed demo: user manager/kasir/dapur (password demo123) + menu CONTOH');
     }
     await c.query('COMMIT');

@@ -5,10 +5,10 @@ Monorepo: NestJS + PostgreSQL (API), React/Vite/Tailwind (POS tablet, KDS).
 
 ## Status (jujur)
 
-Selesai & teruji: **Fase 1–8 (8 = persediaan & pembelian tanpa resep/pemakaian otomatis; 6 = offline-first di web, belum di perangkat Android nyata; 7 = printer LAN ESC/POS, baru diuji dengan printer tiruan)** dari CLAUDE.md §16 (fondasi, auth/RBAC, master data, denah 17 meja +
+Selesai & teruji: **Fase 1–9 (9 = pengeluaran, dashboard & laporan di POS, tanpa HR/payroll; 8 = persediaan & pembelian tanpa resep/pemakaian otomatis; 6 = offline-first di web, belum di perangkat Android nyata; 7 = printer LAN ESC/POS, baru diuji dengan printer tiruan)** dari CLAUDE.md §16 (fondasi, auth/RBAC, master data, denah 17 meja +
 edit layout ber-revision, order/POS, KDS dengan tiket tambahan, tunai & QRIS statis + verifikasi kasir, shift kas, refund/koreksi order lunas).
 **Belum dikerjakan:** pembungkus Capacitor/APK, uji offline di tablet nyata, uji printer fisik (+Bluetooth/USB), resep/BOM + pengurangan stok otomatis (menunggu keputusan owner),
-expenses/laporan/HR/dashboard admin (9), Capacitor/APK, split/merge bill, pembatalan item yang sudah disajikan sebelum bayar, hardening (10).
+HR/absensi/payroll + dashboard admin terpisah (9), lampiran bukti pengeluaran, export laporan, Capacitor/APK, split/merge bill, pembatalan item yang sudah disajikan sebelum bayar, hardening (10).
 Rincian: [docs/status.md](docs/status.md). **Aplikasi belum siap operasional** (lihat §18 CLAUDE.md).
 
 ## Menjalankan (development)
@@ -37,6 +37,7 @@ npm run lint && npm run typecheck && npm run build
 npm test                                  # shared (unit) + API (integrasi ke PostgreSQL)
 node scripts/e2e-ui.cjs ./shots           # E2E UI Playwright (API+POS+KDS harus jalan)
 node scripts/e2e-inventory.cjs ./shots    # E2E persediaan (DB segar; API+POS jalan)
+node scripts/e2e-expenses.cjs ./shots     # E2E pengeluaran & laporan (DB segar; API+POS jalan)
 node scripts/e2e-printer.cjs ./shots      # E2E printer (DB segar; API+POS jalan; printer ditiru soket TCP)
 npm run db:reset && node scripts/e2e-offline.cjs ./shots  # E2E offline: skrip menjalankan & MEMATIKAN API sendiri (POS dev :5173 harus jalan)
 ```

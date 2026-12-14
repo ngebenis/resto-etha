@@ -8,16 +8,18 @@ import { HealthModule } from './modules/health/health.module';
 import { KitchenModule } from './modules/kitchen/kitchen.module';
 import { MenuModule } from './modules/menu/menu.module';
 import { OrdersModule } from './modules/orders/orders.module';
+import { ExpensesModule } from './modules/expenses/expenses.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { PurchasingModule } from './modules/inventory/purchasing.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { PrintingModule } from './modules/printing/printing.module';
+import { ReportsModule } from './modules/reports/reports.module';
 import { RefundsModule } from './modules/refunds/refunds.module';
 import { SyncModule } from './modules/sync/sync.module';
 import { TablesModule } from './modules/tables/tables.module';
 
 @Module({
-  imports: [CoreModule, AuthModule, HealthModule, TablesModule, MenuModule, OrdersModule, KitchenModule, PaymentsModule, RefundsModule, SyncModule, PrintingModule, InventoryModule, PurchasingModule],
+  imports: [CoreModule, AuthModule, HealthModule, TablesModule, MenuModule, OrdersModule, KitchenModule, PaymentsModule, RefundsModule, SyncModule, PrintingModule, InventoryModule, PurchasingModule, ExpensesModule, ReportsModule],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_INTERCEPTOR, useClass: EnvelopeInterceptor },

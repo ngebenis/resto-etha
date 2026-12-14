@@ -52,7 +52,7 @@ export class PaymentsService {
       `SELECT id, opened_at AS "openedAt", opening_cash AS "openingCash", status FROM cash_sessions WHERE store_id=$1 AND opened_by=$2 AND status='OPEN'`, [a.storeId, a.id])).rows[0];
     if (!s) return null;
     const t = await cashTotals(this.db, s.id);
-    return { ...s, cashSales: t.cashSales, cashRefunds: t.cashRefunds, expectedCash: t.expected };
+    return { ...s, cashSales: t.cashSales, cashRefunds: t.cashRefunds, cashExpenses: t.cashExpenses, expectedCash: t.expected };
   }
 
   async openSession(a: Actor, dto: OpenSessionDto) {

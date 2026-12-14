@@ -132,6 +132,7 @@ export interface CashSession {
   openingCash: number;
   cashSales: number;
   cashRefunds: number;
+  cashExpenses: number;
   expectedCash: number;
 }
 export interface KitchenTicketItem {
