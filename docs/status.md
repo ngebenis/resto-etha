@@ -10,7 +10,7 @@
 | 5 Pembayaran & shift | ✅ sebagian | Tunai, QRIS statis, snapshot charge, shift & selisih. Refund/koreksi order lunas ✅ (tunai & QRIS). **Belum: approval supervisor untuk tutup shift, `cash_movements`, laporan rekonsiliasi** |
 | 6 Offline-first | ✅ sebagian | Outbox + sync idempotent + penanganan konflik, teruji di browser dengan API benar-benar dimatikan (lihat `docs/offline.md`). **Penyimpanan lokal memakai IndexedDB, bukan SQLite/Capacitor (deviasi dari CLAUDE.md §3.1); belum ada APK; belum diuji di tablet Android nyata** |
 | 7 Printer | ✅ sebagian | Struk + tiket dapur ESC/POS via LAN dari server, antrean + retry + cetak ulang diaudit, UI konfigurasi (lihat `docs/printing.md`). **Belum diuji dengan printer fisik; Bluetooth/USB belum ada** |
-| 8 Inventory | ❌ | Hanya tabel `units_of_measure` |
+| 8 Inventory | ✅ sebagian | Bahan, konversi satuan, saldo awal/opname, waste, koreksi, kartu stok, stok minimum, supplier, PO + penerimaan (lihat `docs/inventory.md`). **Belum: resep/BOM, pengurangan stok saat penjualan, valuasi** — menunggu keputusan owner |
 | 9 Expenses/Report/HR | ❌ | |
 | 10 Hardening | ❌ | Backup/restore script **sudah diuji lokal**; security review, performance test, SOP belum |
 | Capacitor/APK | ❌ | POS saat ini web app (PWA belum) |

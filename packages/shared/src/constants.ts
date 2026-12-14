@@ -43,6 +43,10 @@ export const PERMISSIONS = [
   'audit.view',
   'printer.manage',
   'print.reprint',
+  'inventory.view',
+  'inventory.manage',
+  'inventory.waste',
+  'inventory.approve',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
