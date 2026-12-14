@@ -1,0 +1,57 @@
+import './env';
+import { Pool } from 'pg';
+import { AppConfig, loadConfig } from '../src/config';
+import { migrateDown, migrateUp } from '../src/db/migrator';
+import { seed } from '../src/db/seed';
+
+const admin = new Pool({ connectionString: process.env.DATABASE_URL });
+const DB = 'resto_etha_migtest';
+let pool: Pool;
+let cfg: AppConfig;
+
+beforeAll(async () => {
+  await admin.query(`DROP DATABASE IF EXISTS ${DB}`);
+  await admin.query(`CREATE DATABASE ${DB}`);
+  cfg = loadConfig();
+  pool = new Pool({ connectionString: process.env.DATABASE_URL!.replace(/\/[^/]+$/, `/${DB}`) });
+});
+afterAll(async () => {
+  await pool.end();
+  await admin.query(`DROP DATABASE IF EXISTS ${DB}`);
+  await admin.end();
+});
+
+describe('migrasi & constraint pada database kosong', () => {
+  it('up -> seed (dua kali, idempotent) -> down -> up', async () => {
+    expect(await migrateUp(pool)).toEqual(['0001_init']);
+    expect(await migrateUp(pool)).toEqual([]);
+    await seed(pool, cfg);
+    await seed(pool, cfg);
+    expect((await pool.query('SELECT count(*)::int n FROM dining_tables')).rows[0].n).toBe(17);
+    expect((await pool.query('SELECT count(*)::int n FROM roles')).rows[0].n).toBe(7);
+    expect((await pool.query('SELECT count(*)::int n FROM units_of_measure')).rows[0].n).toBe(5);
+    expect((await pool.query('SELECT count(*)::int n FROM users')).rows[0].n).toBe(4);
+    expect(await migrateDown(pool)).toBe('0001_init');
+    expect((await pool.query(`SELECT count(*)::int n FROM information_schema.tables WHERE table_schema='public' AND table_name <> 'schema_migrations'`)).rows[0].n).toBe(0);
+    expect(await migrateUp(pool)).toEqual(['0001_init']);
+    await seed(pool, cfg);
+  });
+
+  it('constraint: harga negatif, meja ganda, order aktif ganda, pembayaran tunai tidak konsisten ditolak', async () => {
+    const store = (await pool.query('SELECT id FROM stores')).rows[0].id;
+    const cat = (await pool.query('SELECT id FROM product_categories LIMIT 1')).rows[0].id;
+    await expect(pool.query(`INSERT INTO products(store_id, category_id, name, price) VALUES ($1,$2,'X',-1)`, [store, cat])).rejects.toMatchObject({ code: '23514' });
+    const area = (await pool.query('SELECT id FROM dining_areas LIMIT 1')).rows[0].id;
+    await expect(pool.query(`INSERT INTO dining_tables(store_id, area_id, table_number) VALUES ($1,$2,1)`, [store, area])).rejects.toMatchObject({ code: '23505' });
+
+    const user = (await pool.query(`SELECT id FROM users WHERE username='kasir'`)).rows[0].id;
+    const table = (await pool.query('SELECT id FROM dining_tables WHERE table_number=1')).rows[0].id;
+    const ins = (id: string) => pool.query(`INSERT INTO orders(id, store_id, order_no, table_id, created_by) VALUES ($1,$2,$3,$4,$5)`, [id, store, id.slice(0, 6), table, user]);
+    await ins('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    await expect(ins('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')).rejects.toMatchObject({ code: '23505' });
+    await expect(pool.query(
+      `INSERT INTO payments(id, store_id, order_id, method, status, amount, tendered_amount, change_amount, created_by, verified_by, verified_at)
+       VALUES (gen_random_uuid(), $1, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'CASH','VERIFIED',100,100,50,$2,$2,now())`, [store, user])).rejects.toMatchObject({ code: '23514' });
+    await expect(pool.query(`UPDATE orders SET discount = 5 WHERE id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'`)).rejects.toMatchObject({ code: '23514' });
+  });
+});

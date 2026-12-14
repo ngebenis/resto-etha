@@ -1,0 +1,37 @@
+import { Pool } from 'pg';
+import { loadConfig } from '../config';
+import { migrateDown, migrateUp } from './migrator';
+import { seed } from './seed';
+
+async function main() {
+  const cmd = process.argv[2];
+  const cfg = loadConfig();
+  const pool = new Pool({ connectionString: cfg.databaseUrl });
+  const log = (m: string) => console.log(m);
+  try {
+    if (cmd === 'up') {
+      const a = await migrateUp(pool, log);
+      log(a.length ? `${a.length} migrasi diterapkan` : 'schema sudah terbaru');
+    } else if (cmd === 'down') {
+      await migrateDown(pool, log);
+    } else if (cmd === 'seed') {
+      await seed(pool, cfg, log);
+      log('seed selesai');
+    } else if (cmd === 'reset') {
+      if (cfg.nodeEnv === 'production') throw new Error('db:reset dilarang pada production');
+      await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+      await migrateUp(pool, log);
+      await seed(pool, cfg, log);
+      log('database development direset');
+    } else {
+      console.error('Gunakan: up | down | seed | reset');
+      process.exitCode = 1;
+    }
+  } finally {
+    await pool.end();
+  }
+}
+main().catch((e) => {
+  console.error(e.message ?? e);
+  process.exit(1);
+});

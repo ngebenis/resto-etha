@@ -1,0 +1,180 @@
+import { Body, Controller, Get, HttpCode, Injectable, Module, Param, ParseUUIDPipe, Patch, Post, Put } from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { PoolClient } from 'pg';
+import { TABLE_SHAPE, TableShape, WS_EVENTS } from '@resto/shared';
+import { AuditService } from '../../common/audit.service';
+import { badRequest, conflict, notFound } from '../../common/errors';
+import { EventsGateway } from '../../common/events.gateway';
+import { Actor, CurrentActor, RequirePermissions } from '../../common/request-context';
+import { DbService } from '../../db/db.service';
+
+class LayoutItemDto {
+  @IsUUID() id!: string;
+  @IsInt() @Min(0) @Max(5000) positionX!: number;
+  @IsInt() @Min(0) @Max(5000) positionY!: number;
+  @IsInt() @Min(40) @Max(400) width!: number;
+  @IsInt() @Min(40) @Max(400) height!: number;
+  @IsIn(TABLE_SHAPE as unknown as string[]) shape!: TableShape;
+}
+class SaveLayoutDto {
+  @IsInt() @Min(1) baseRevision!: number;
+  @IsArray() @ArrayMaxSize(500) @ValidateNested({ each: true }) @Type(() => LayoutItemDto) tables!: LayoutItemDto[];
+}
+class CreateTableDto {
+  @IsInt() @Min(1) @Max(9999) tableNumber!: number;
+  @IsUUID() areaId!: string;
+  @IsOptional() @IsString() @MaxLength(60) name?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(100) capacity?: number;
+  @IsOptional() @IsIn(TABLE_SHAPE as unknown as string[]) shape?: TableShape;
+}
+class PatchTableDto {
+  @IsOptional() @IsString() @MaxLength(60) name?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(100) capacity?: number;
+  @IsOptional() @IsUUID() areaId?: string;
+}
+
+const TABLE_SQL = `
+  SELECT t.id, t.table_number AS "tableNumber", t.name, t.area_id AS "areaId", t.capacity, t.shape,
+         t.position_x AS "positionX", t.position_y AS "positionY", t.width, t.height, t.status,
+         t.layout_version AS "layoutVersion",
+         o.id AS "activeOrderId", o.total AS "activeOrderTotal"
+    FROM dining_tables t
+    LEFT JOIN orders o ON o.table_id = t.id AND o.status IN ('OPEN','WAITING_PAYMENT')
+   WHERE t.store_id = $1`;
+
+@Injectable()
+export class TablesService {
+  constructor(private readonly db: DbService, private readonly audit: AuditService, private readonly ws: EventsGateway) {}
+
+  async list(storeId: string) {
+    return (await this.db.query(`${TABLE_SQL} ORDER BY t.table_number`, [storeId])).rows;
+  }
+
+  async layout(storeId: string) {
+    const [store, areas, tables] = await Promise.all([
+      this.db.query<{ layout_revision: number }>('SELECT layout_revision FROM stores WHERE id=$1', [storeId]),
+      this.db.query('SELECT id, name FROM dining_areas WHERE store_id=$1 AND is_active ORDER BY sort_order, name', [storeId]),
+      this.list(storeId),
+    ]);
+    return { revision: store.rows[0].layout_revision, areas: areas.rows, tables };
+  }
+
+  private async bumpRevision(c: PoolClient, storeId: string): Promise<number> {
+    return (await c.query<{ layout_revision: number }>('UPDATE stores SET layout_revision = layout_revision + 1 WHERE id=$1 RETURNING layout_revision', [storeId])).rows[0].layout_revision;
+  }
+
+  async saveLayout(actor: Actor, dto: SaveLayoutDto) {
+    const result = await this.db.tx(async (c) => {
+      // Kunci baris store agar dua manager yang menyimpan bersamaan diserialkan.
+      const cur = (await c.query<{ layout_revision: number }>('SELECT layout_revision FROM stores WHERE id=$1 FOR UPDATE', [actor.storeId])).rows[0].layout_revision;
+      if (cur !== dto.baseRevision) {
+        throw conflict('LAYOUT_CONFLICT', 'Layout sudah diubah oleh pengguna lain. Muat ulang lalu ulangi perubahan.', [{ currentRevision: cur }]);
+      }
+      const ids = dto.tables.map((t) => t.id);
+      if (new Set(ids).size !== ids.length) throw badRequest('VALIDATION_ERROR', 'ID meja duplikat');
+      const existing = (await c.query<{ id: string }>('SELECT id FROM dining_tables WHERE store_id=$1 AND id = ANY($2::uuid[])', [actor.storeId, ids])).rowCount;
+      if (existing !== ids.length) throw badRequest('VALIDATION_ERROR', 'Ada meja yang tidak dikenal');
+      let changed = 0;
+      for (const t of dto.tables) {
+        const r = await c.query(
+          `UPDATE dining_tables SET position_x=$3, position_y=$4, width=$5, height=$6, shape=$7, layout_version = layout_version + 1, updated_at = now()
+            WHERE id=$1 AND store_id=$2 AND (position_x, position_y, width, height, shape) IS DISTINCT FROM ($3::int,$4::int,$5::int,$6::int,$7::text)`,
+          [t.id, actor.storeId, t.positionX, t.positionY, t.width, t.height, t.shape]);
+        changed += r.rowCount ?? 0;
+      }
+      const revision = changed > 0 ? await this.bumpRevision(c, actor.storeId) : cur;
+      if (changed > 0) await this.audit.log(actor, actor.storeId, 'table.layout.updated', 'store', actor.storeId, { revision, changedTables: changed }, c);
+      return { revision, changed };
+    });
+    if (result.changed > 0) this.ws.emit(actor.storeId, WS_EVENTS.TABLE_LAYOUT_UPDATED, actor.storeId, { revision: result.revision }, result.revision);
+    return { ...(await this.layout(actor.storeId)), changed: result.changed };
+  }
+
+  async create(actor: Actor, dto: CreateTableDto) {
+    const row = await this.db.tx(async (c) => {
+      const area = await c.query('SELECT 1 FROM dining_areas WHERE id=$1 AND store_id=$2', [dto.areaId, actor.storeId]);
+      if (!area.rowCount) throw notFound('Area');
+      const n = (await c.query<{ n: number }>('SELECT count(*)::int AS n FROM dining_tables WHERE store_id=$1', [actor.storeId])).rows[0].n;
+      const t = (await c.query<{ id: string }>(
+        `INSERT INTO dining_tables(store_id, area_id, table_number, name, capacity, shape, position_x, position_y)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+        [actor.storeId, dto.areaId, dto.tableNumber, dto.name ?? null, dto.capacity ?? null, dto.shape ?? 'SQUARE', 30 + (n % 6) * 140, 30 + Math.floor(n / 6) * 140])).rows[0];
+      const revision = await this.bumpRevision(c, actor.storeId);
+      await this.audit.log(actor, actor.storeId, 'table.created', 'dining_table', t.id, { tableNumber: dto.tableNumber }, c);
+      return { id: t.id, revision };
+    });
+    this.ws.emit(actor.storeId, WS_EVENTS.TABLE_LAYOUT_UPDATED, actor.storeId, { revision: row.revision }, row.revision);
+    return this.getOne(actor.storeId, row.id);
+  }
+
+  async getOne(storeId: string, id: string) {
+    const r = (await this.db.query(`${TABLE_SQL} AND t.id = $2`, [storeId, id])).rows[0];
+    if (!r) throw notFound('Meja');
+    return r;
+  }
+
+  async patch(actor: Actor, id: string, dto: PatchTableDto) {
+    const revision = await this.db.tx(async (c) => {
+      const r = await c.query(
+        `UPDATE dining_tables SET name = COALESCE($3, name), capacity = COALESCE($4, capacity), area_id = COALESCE($5, area_id), layout_version = layout_version + 1, updated_at = now()
+          WHERE id=$1 AND store_id=$2 RETURNING id`, [id, actor.storeId, dto.name ?? null, dto.capacity ?? null, dto.areaId ?? null]);
+      if (!r.rowCount) throw notFound('Meja');
+      const rev = await this.bumpRevision(c, actor.storeId);
+      await this.audit.log(actor, actor.storeId, 'table.updated', 'dining_table', id, { ...dto }, c);
+      return rev;
+    });
+    this.ws.emit(actor.storeId, WS_EVENTS.TABLE_LAYOUT_UPDATED, actor.storeId, { revision }, revision);
+    return this.getOne(actor.storeId, id);
+  }
+
+  async setEnabled(actor: Actor, id: string, enabled: boolean) {
+    await this.db.tx(async (c) => {
+      const t = (await c.query<{ status: string }>('SELECT status FROM dining_tables WHERE id=$1 AND store_id=$2 FOR UPDATE', [id, actor.storeId])).rows[0];
+      if (!t) throw notFound('Meja');
+      if (enabled) {
+        if (t.status !== 'DISABLED') return;
+        await c.query(`UPDATE dining_tables SET status='EMPTY', updated_at=now() WHERE id=$1`, [id]);
+      } else {
+        if (t.status === 'DISABLED') return;
+        if (t.status !== 'EMPTY') throw conflict('TABLE_IN_USE', 'Meja masih memiliki order aktif, tidak bisa dinonaktifkan');
+        await c.query(`UPDATE dining_tables SET status='DISABLED', updated_at=now() WHERE id=$1`, [id]);
+      }
+      await this.audit.log(actor, actor.storeId, enabled ? 'table.enabled' : 'table.disabled', 'dining_table', id, {}, c);
+    });
+    const row = await this.getOne(actor.storeId, id);
+    this.ws.emit(actor.storeId, WS_EVENTS.TABLE_STATUS_CHANGED, id, { tableId: id, status: row.status });
+    return row;
+  }
+}
+
+@ApiTags('tables')
+@Controller('tables')
+export class TablesController {
+  constructor(private readonly svc: TablesService) {}
+
+  @Get() @RequirePermissions('table.view')
+  list(@CurrentActor() a: Actor) { return this.svc.list(a.storeId); }
+
+  @Get('layout') @RequirePermissions('table.view')
+  layout(@CurrentActor() a: Actor) { return this.svc.layout(a.storeId); }
+
+  @Put('layout') @RequirePermissions('table.layout.edit')
+  saveLayout(@CurrentActor() a: Actor, @Body() dto: SaveLayoutDto) { return this.svc.saveLayout(a, dto); }
+
+  @Post() @RequirePermissions('table.manage')
+  create(@CurrentActor() a: Actor, @Body() dto: CreateTableDto) { return this.svc.create(a, dto); }
+
+  @Patch(':id') @RequirePermissions('table.manage')
+  patch(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PatchTableDto) { return this.svc.patch(a, id, dto); }
+
+  @Post(':id/disable') @HttpCode(200) @RequirePermissions('table.manage')
+  disable(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) { return this.svc.setEnabled(a, id, false); }
+
+  @Post(':id/enable') @HttpCode(200) @RequirePermissions('table.manage')
+  enable(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) { return this.svc.setEnabled(a, id, true); }
+}
+
+@Module({ controllers: [TablesController], providers: [TablesService], exports: [TablesService] })
+export class TablesModule {}

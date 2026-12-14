@@ -1,0 +1,16 @@
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { AppModule } from './app.module';
+import { loadConfig } from './config';
+
+export async function createApp(): Promise<INestApplication> {
+  const cfg = loadConfig();
+  const app = await NestFactory.create(AppModule, { logger: cfg.nodeEnv === 'test' ? ['error'] : ['log', 'warn', 'error'] });
+  app.setGlobalPrefix('api/v1');
+  app.enableCors({ origin: cfg.corsOrigins, credentials: true });
+  app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+  const doc = SwaggerModule.createDocument(app, new DocumentBuilder().setTitle('Resto Etha POS API').setVersion('0.1.0').addBearerAuth().build());
+  SwaggerModule.setup('api/docs', app, doc);
+  return app;
+}

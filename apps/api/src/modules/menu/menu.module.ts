@@ -1,0 +1,96 @@
+import { Body, Controller, Get, Injectable, Module, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+import { IsBoolean, IsInt, IsOptional, IsString, IsUUID, MaxLength, Min, MinLength } from 'class-validator';
+import { AuditService } from '../../common/audit.service';
+import { notFound } from '../../common/errors';
+import { Actor, CurrentActor, RequirePermissions } from '../../common/request-context';
+import { DbService } from '../../db/db.service';
+
+class CreateCategoryDto {
+  @IsString() @MinLength(1) @MaxLength(80) name!: string;
+  @IsOptional() @IsInt() sortOrder?: number;
+}
+class CreateProductDto {
+  @IsUUID() categoryId!: string;
+  @IsString() @MinLength(1) @MaxLength(120) name!: string;
+  @IsInt() @Min(0) price!: number;
+  @IsOptional() @IsString() @MaxLength(500) description?: string;
+  @IsOptional() @IsString() @MaxLength(40) sku?: string;
+}
+class PatchProductDto {
+  @IsOptional() @IsString() @MinLength(1) @MaxLength(120) name?: string;
+  @IsOptional() @IsInt() @Min(0) price?: number;
+  @IsOptional() @IsBoolean() isAvailable?: boolean;
+  @IsOptional() @IsBoolean() isActive?: boolean;
+}
+
+@Injectable()
+export class MenuService {
+  constructor(private readonly db: DbService, private readonly audit: AuditService) {}
+
+  async catalog(storeId: string) {
+    const categories = (await this.db.query(
+      `SELECT id, name, sort_order AS "sortOrder" FROM product_categories WHERE store_id=$1 AND is_active ORDER BY sort_order, name`, [storeId])).rows;
+    const products = (await this.db.query(
+      `SELECT id, category_id AS "categoryId", sku, name, description, price, is_available AS "isAvailable", is_sample AS "isSample"
+         FROM products WHERE store_id=$1 AND is_active ORDER BY name`, [storeId])).rows;
+    return { categories, products };
+  }
+
+  async createCategory(a: Actor, dto: CreateCategoryDto) {
+    const r = (await this.db.query(
+      `INSERT INTO product_categories(store_id, name, sort_order) VALUES ($1,$2,$3) RETURNING id, name, sort_order AS "sortOrder"`,
+      [a.storeId, dto.name.trim(), dto.sortOrder ?? 0])).rows[0];
+    await this.audit.log(a, a.storeId, 'menu.category.created', 'product_category', r.id, { name: dto.name });
+    return r;
+  }
+
+  async createProduct(a: Actor, dto: CreateProductDto) {
+    return this.db.tx(async (c) => {
+      const cat = await c.query('SELECT 1 FROM product_categories WHERE id=$1 AND store_id=$2', [dto.categoryId, a.storeId]);
+      if (!cat.rowCount) throw notFound('Kategori');
+      const st = (await c.query<{ id: string }>('SELECT id FROM kitchen_stations WHERE store_id=$1 AND is_active ORDER BY name LIMIT 1', [a.storeId])).rows[0];
+      const p = (await c.query(
+        `INSERT INTO products(store_id, category_id, station_id, sku, name, description, price) VALUES ($1,$2,$3,$4,$5,$6,$7)
+         RETURNING id, name, price`, [a.storeId, dto.categoryId, st?.id ?? null, dto.sku ?? null, dto.name.trim(), dto.description ?? '', dto.price])).rows[0];
+      await c.query('INSERT INTO product_price_history(product_id, old_price, new_price, changed_by) VALUES ($1,NULL,$2,$3)', [p.id, dto.price, a.id]);
+      await this.audit.log(a, a.storeId, 'menu.product.created', 'product', p.id, { name: p.name, price: dto.price }, c);
+      return p;
+    });
+  }
+
+  async patchProduct(a: Actor, id: string, dto: PatchProductDto) {
+    return this.db.tx(async (c) => {
+      const old = (await c.query<{ price: number }>('SELECT price FROM products WHERE id=$1 AND store_id=$2 FOR UPDATE', [id, a.storeId])).rows[0];
+      if (!old) throw notFound('Produk');
+      const p = (await c.query(
+        `UPDATE products SET name = COALESCE($3,name), price = COALESCE($4,price), is_available = COALESCE($5,is_available),
+                is_active = COALESCE($6,is_active), updated_at = now() WHERE id=$1 AND store_id=$2 RETURNING id, name, price, is_available AS "isAvailable"`,
+        [id, a.storeId, dto.name ?? null, dto.price ?? null, dto.isAvailable ?? null, dto.isActive ?? null])).rows[0];
+      if (dto.price !== undefined && dto.price !== old.price) {
+        await c.query('INSERT INTO product_price_history(product_id, old_price, new_price, changed_by) VALUES ($1,$2,$3,$4)', [id, old.price, dto.price, a.id]);
+        await this.audit.log(a, a.storeId, 'menu.product.price_changed', 'product', id, { from: old.price, to: dto.price }, c);
+      } else {
+        await this.audit.log(a, a.storeId, 'menu.product.updated', 'product', id, { ...dto }, c);
+      }
+      return p;
+    });
+  }
+}
+
+@ApiTags('menu')
+@Controller('menu')
+export class MenuController {
+  constructor(private readonly svc: MenuService) {}
+  @Get('catalog') @RequirePermissions('menu.view')
+  catalog(@CurrentActor() a: Actor) { return this.svc.catalog(a.storeId); }
+  @Post('categories') @RequirePermissions('menu.manage')
+  createCategory(@CurrentActor() a: Actor, @Body() dto: CreateCategoryDto) { return this.svc.createCategory(a, dto); }
+  @Post('products') @RequirePermissions('menu.manage')
+  createProduct(@CurrentActor() a: Actor, @Body() dto: CreateProductDto) { return this.svc.createProduct(a, dto); }
+  @Patch('products/:id') @RequirePermissions('menu.manage')
+  patch(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PatchProductDto) { return this.svc.patchProduct(a, id, dto); }
+}
+
+@Module({ controllers: [MenuController], providers: [MenuService] })
+export class MenuModule {}
