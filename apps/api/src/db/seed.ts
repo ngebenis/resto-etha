@@ -125,4 +125,9 @@ async function seedSampleMenu(c: { query: Pool['query'] }, store: string, statio
         [store, catId, station, name, price]);
     }
   }
+  // Riwayat harga awal (dipakai untuk memvalidasi harga yang dilihat perangkat offline).
+  await c.query(
+    `INSERT INTO product_price_history(product_id, old_price, new_price)
+     SELECT p.id, NULL, p.price FROM products p WHERE p.store_id=$1
+        AND NOT EXISTS (SELECT 1 FROM product_price_history h WHERE h.product_id=p.id AND h.new_price=p.price)`, [store]);
 }

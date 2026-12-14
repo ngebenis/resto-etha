@@ -10,10 +10,11 @@ import { MenuModule } from './modules/menu/menu.module';
 import { OrdersModule } from './modules/orders/orders.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { RefundsModule } from './modules/refunds/refunds.module';
+import { SyncModule } from './modules/sync/sync.module';
 import { TablesModule } from './modules/tables/tables.module';
 
 @Module({
-  imports: [CoreModule, AuthModule, HealthModule, TablesModule, MenuModule, OrdersModule, KitchenModule, PaymentsModule, RefundsModule],
+  imports: [CoreModule, AuthModule, HealthModule, TablesModule, MenuModule, OrdersModule, KitchenModule, PaymentsModule, RefundsModule, SyncModule],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_INTERCEPTOR, useClass: EnvelopeInterceptor },

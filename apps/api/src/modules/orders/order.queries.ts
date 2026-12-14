@@ -29,7 +29,7 @@ export async function loadOrder(q: Queryable, storeId: string, orderId: string) 
   if (!o) return null;
   const items = (await q.query(
     `SELECT i.id, i.product_id AS "productId", i.product_name AS name, i.unit_price AS "unitPrice", i.quantity, i.note, i.status,
-            i.line_total AS "lineTotal", i.cancel_reason AS "cancelReason", k.status AS "kitchenStatus",
+            i.line_total AS "lineTotal", i.price_flag AS "priceFlag", i.cancel_reason AS "cancelReason", k.status AS "kitchenStatus",
             COALESCE((SELECT SUM(ri.quantity) FROM refund_items ri WHERE ri.order_item_id = i.id),0)::int AS "refundedQty",
             COALESCE((SELECT json_agg(json_build_object('id', m.id, 'name', m.name, 'priceDelta', m.price_delta) ORDER BY m.name)
                         FROM order_item_modifiers m WHERE m.order_item_id = i.id), '[]'::json) AS modifiers

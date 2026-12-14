@@ -77,3 +77,24 @@ export interface ApiErr {
   error: { code: string; message: string; details?: unknown[] };
   meta: { requestId: string };
 }
+
+// ===== Sinkronisasi offline =====
+export const SYNC_OP_TYPES = ['ORDER_OPEN', 'ITEM_ADD', 'ITEM_UPDATE', 'ITEM_CANCEL_DRAFT'] as const;
+export type SyncOpType = (typeof SYNC_OP_TYPES)[number];
+
+export interface SyncOperation {
+  operationId: string;
+  type: SyncOpType;
+  entityId: string;
+  payload: Record<string, unknown>;
+  createdAtDevice: string;
+}
+/** APPLIED/DUPLICATE: selesai. CONFLICT/REJECTED: perlu keputusan user. BLOCKED: menunggu operasi sebelumnya untuk order yang sama. RETRY: gagal sementara. */
+export type SyncStatus = 'APPLIED' | 'DUPLICATE' | 'CONFLICT' | 'REJECTED' | 'BLOCKED' | 'RETRY';
+export interface SyncResult {
+  operationId: string;
+  status: SyncStatus;
+  code?: string;
+  message?: string;
+  details?: unknown[];
+}

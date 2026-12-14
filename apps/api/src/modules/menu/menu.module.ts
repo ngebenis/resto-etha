@@ -34,7 +34,9 @@ export class MenuService {
     const products = (await this.db.query(
       `SELECT id, category_id AS "categoryId", sku, name, description, price, is_available AS "isAvailable", is_sample AS "isSample"
          FROM products WHERE store_id=$1 AND is_active ORDER BY name`, [storeId])).rows;
-    return { categories, products };
+    const charges = (await this.db.query(
+      `SELECT code, name, kind, rate_bps AS "rateBps", basis, is_active AS "isActive" FROM charge_rules WHERE store_id=$1`, [storeId])).rows;
+    return { categories, products, charges };
   }
 
   async createCategory(a: Actor, dto: CreateCategoryDto) {

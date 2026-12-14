@@ -11,13 +11,13 @@ import { Actor, CurrentActor, hasPerm, RequirePermissions } from '../../common/r
 import { DbService } from '../../db/db.service';
 import { loadOrder, recalcOrder } from './order.queries';
 
-class OpenOrderDto {
+export class OpenOrderDto {
   @IsUUID() id!: string;
   @IsOptional() @IsUUID() tableId?: string;
   @IsOptional() @IsInt() @Min(1) @Max(500) guestCount?: number;
   @IsOptional() @IsString() @MaxLength(300) note?: string;
 }
-class NewItemDto {
+export class NewItemDto {
   @IsUUID() id!: string;
   @IsUUID() productId!: string;
   @IsInt() @Min(1) @Max(999) quantity!: number;
@@ -27,7 +27,7 @@ class NewItemDto {
 class AddItemsDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100) @ValidateNested({ each: true }) @Type(() => NewItemDto) items!: NewItemDto[];
 }
-class PatchItemDto {
+export class PatchItemDto {
   @IsOptional() @IsInt() @Min(1) @Max(999) quantity?: number;
   @IsOptional() @IsString() @MaxLength(200) note?: string;
 }
@@ -89,7 +89,7 @@ export class OrdersService {
   }
 
   /** Idempotent: id yang sama mengembalikan order yang sama. Meja dengan order aktif lain -> 409. */
-  async open(a: Actor, dto: OpenOrderDto) {
+  async open(a: Actor, dto: OpenOrderDto, meta?: { createdAtDevice?: string; offline?: boolean }) {
     const events: Pending[] = [];
     await this.db.tx(async (c) => {
       const same = (await c.query('SELECT 1 FROM orders WHERE id=$1 AND store_id=$2', [dto.id, a.storeId])).rowCount;
@@ -108,11 +108,11 @@ export class OrdersService {
          RETURNING last_value, to_char(day,'YYMMDD') AS d`, [a.storeId])).rows[0];
       const orderNo = `${cnt.d}-${String(cnt.last_value).padStart(3, '0')}`;
       await c.query(
-        `INSERT INTO orders(id, store_id, order_no, table_id, guest_count, note, created_by, device_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-        [dto.id, a.storeId, orderNo, dto.tableId ?? null, dto.guestCount ?? null, dto.note ?? null, a.id, a.deviceId]);
+        `INSERT INTO orders(id, store_id, order_no, table_id, guest_count, note, created_by, device_id, created_at_device) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [dto.id, a.storeId, orderNo, dto.tableId ?? null, dto.guestCount ?? null, dto.note ?? null, a.id, a.deviceId, meta?.createdAtDevice ?? null]);
       if (dto.tableId) await c.query(`UPDATE dining_tables SET status='OCCUPIED', updated_at=now() WHERE id=$1`, [dto.tableId]);
       await this.orderEvent(c, a, dto.id, 'ORDER_CREATED', { tableId: dto.tableId ?? null });
-      await this.audit.log(a, a.storeId, 'order.created', 'order', dto.id, { orderNo, tableId: dto.tableId ?? null }, c);
+      await this.audit.log(a, a.storeId, 'order.created', 'order', dto.id, { orderNo, tableId: dto.tableId ?? null, offline: meta?.offline ?? false, createdAtDevice: meta?.createdAtDevice }, c);
       events.push({ type: WS_EVENTS.ORDER_CREATED, entityId: dto.id, payload: { orderId: dto.id, tableId: dto.tableId ?? null } });
       if (dto.tableId) events.push({ type: WS_EVENTS.TABLE_STATUS_CHANGED, entityId: dto.tableId, payload: { tableId: dto.tableId, status: 'OCCUPIED', orderId: dto.id } });
     });
@@ -120,7 +120,7 @@ export class OrdersService {
     return this.get(a, dto.id);
   }
 
-  async addItems(a: Actor, id: string, dto: AddItemsDto) {
+  async addItems(a: Actor, id: string, dto: AddItemsDto, opts?: { seenPrices?: Record<string, number>; offline?: boolean }) {
     const events: Pending[] = [];
     await this.db.tx(async (c) => {
       const o = await this.lockOrder(c, a, id);
@@ -137,14 +137,25 @@ export class OrdersService {
         if (!p.is_available) throw conflict('PRODUCT_UNAVAILABLE', `${p.name} sedang tidak tersedia`);
         const mods = await this.resolveModifiers(c, it.productId, it.modifierIds ?? []);
         const modSum = mods.reduce((s, m) => s + m.price_delta, 0);
-        const lineTotal = (p.price + modSum) * it.quantity;
+        // Harga yang dilihat perangkat offline dihormati HANYA jika pernah menjadi harga sah produk; item ditandai untuk ditinjau.
+        let basePrice = p.price;
+        let priceFlag: string | null = null;
+        const seen = opts?.seenPrices?.[it.id];
+        if (seen !== undefined && seen !== p.price) {
+          const known = (await c.query('SELECT 1 FROM product_price_history WHERE product_id=$1 AND new_price=$2', [it.productId, seen])).rowCount;
+          if (!known) throw badRequest('PRICE_NOT_RECOGNIZED', `Harga ${p.name} yang tercatat di perangkat tidak dikenal. Muat ulang menu.`);
+          basePrice = seen;
+          priceFlag = 'OFFLINE_PRICE_DIFFERS';
+          await this.orderEvent(c, a, id, 'PRICE_DIFFERS_OFFLINE', { itemId: it.id, productId: it.productId, seenPrice: seen, currentPrice: p.price });
+        }
+        const lineTotal = (basePrice + modSum) * it.quantity;
         await c.query(
-          `INSERT INTO order_items(id, order_id, product_id, product_name, unit_price, quantity, note, line_total) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-          [it.id, id, it.productId, p.name, p.price + modSum, it.quantity, it.note ?? null, lineTotal]);
+          `INSERT INTO order_items(id, order_id, product_id, product_name, unit_price, quantity, note, line_total, price_flag) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [it.id, id, it.productId, p.name, basePrice + modSum, it.quantity, it.note ?? null, lineTotal, priceFlag]);
         for (const m of mods) {
           await c.query('INSERT INTO order_item_modifiers(order_item_id, modifier_id, name, price_delta) VALUES ($1,$2,$3,$4)', [it.id, m.id, m.name, m.price_delta]);
         }
-        await this.orderEvent(c, a, id, 'ITEM_ADDED', { itemId: it.id, productId: it.productId, quantity: it.quantity, unitPrice: p.price + modSum });
+        await this.orderEvent(c, a, id, 'ITEM_ADDED', { itemId: it.id, productId: it.productId, quantity: it.quantity, unitPrice: basePrice + modSum, offline: opts?.offline ?? false });
         events.push({ type: WS_EVENTS.ORDER_ITEM_ADDED, entityId: id, payload: { orderId: id, itemId: it.id } });
       }
       await recalcOrder(c, id, a.storeId);
@@ -193,7 +204,7 @@ export class OrdersService {
     return this.get(a, id);
   }
 
-  async cancelItem(a: Actor, id: string, itemId: string, reason: string) {
+  async cancelItem(a: Actor, id: string, itemId: string, reason: string, opts?: { draftOnly?: boolean }) {
     const events: Pending[] = [];
     await this.db.tx(async (c) => {
       const o = await this.lockOrder(c, a, id);
@@ -201,6 +212,7 @@ export class OrdersService {
       const it = (await c.query<{ status: string; product_name: string }>('SELECT status, product_name FROM order_items WHERE id=$1 AND order_id=$2 FOR UPDATE', [itemId, id])).rows[0];
       if (!it) throw notFound('Item');
       if (it.status === 'CANCELLED') return;
+      if (opts?.draftOnly && it.status !== 'DRAFT') throw conflict('ITEM_ALREADY_SENT', 'Item sudah dikirim ke dapur oleh perangkat lain; pembatalan offline ditolak');
       if (it.status === 'SENT') {
         if (!hasPerm(a, 'order.cancel_item')) throw forbidden('Membatalkan item yang sudah dikirim ke dapur membutuhkan izin supervisor');
         const k = (await c.query<{ id: string; status: string }>('SELECT id, status FROM kitchen_ticket_items WHERE order_item_id=$1 FOR UPDATE', [itemId])).rows[0];
