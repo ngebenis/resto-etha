@@ -13,13 +13,14 @@ import { InventoryModule } from './modules/inventory/inventory.module';
 import { PurchasingModule } from './modules/inventory/purchasing.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { PrintingModule } from './modules/printing/printing.module';
+import { AdminModule } from './modules/admin/admin.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { RefundsModule } from './modules/refunds/refunds.module';
 import { SyncModule } from './modules/sync/sync.module';
 import { TablesModule } from './modules/tables/tables.module';
 
 @Module({
-  imports: [CoreModule, AuthModule, HealthModule, TablesModule, MenuModule, OrdersModule, KitchenModule, PaymentsModule, RefundsModule, SyncModule, PrintingModule, InventoryModule, PurchasingModule, ExpensesModule, ReportsModule],
+  imports: [CoreModule, AuthModule, HealthModule, TablesModule, MenuModule, OrdersModule, KitchenModule, PaymentsModule, RefundsModule, SyncModule, PrintingModule, InventoryModule, PurchasingModule, ExpensesModule, ReportsModule, AdminModule],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_INTERCEPTOR, useClass: EnvelopeInterceptor },

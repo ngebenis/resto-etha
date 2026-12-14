@@ -102,6 +102,10 @@ export class AuthService {
     if (t.expires_at < new Date()) throw new AppError('UNAUTHORIZED', 'Refresh token kedaluwarsa', 401);
     const active = (await this.db.query('SELECT 1 FROM users WHERE id=$1 AND is_active', [t.user_id])).rowCount;
     if (!active) throw new AppError('UNAUTHORIZED', 'User tidak aktif', 401);
+    if (t.device_id) {
+      const dev = (await this.db.query<{ is_active: boolean }>('SELECT is_active FROM devices WHERE id=$1', [t.device_id])).rows[0];
+      if (dev && !dev.is_active) throw new AppError('DEVICE_REVOKED', 'Perangkat ini dinonaktifkan', 403);
+    }
     const upd = await this.db.query('UPDATE refresh_tokens SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL', [t.id]);
     if (!upd.rowCount) throw new AppError('UNAUTHORIZED', 'Refresh token sudah dipakai', 401);
     return this.issue(t.user_id, t.device_id);

@@ -12,7 +12,7 @@
 | 7 Printer | ✅ sebagian | Struk + tiket dapur ESC/POS via LAN dari server, antrean + retry + cetak ulang diaudit, UI konfigurasi (lihat `docs/printing.md`). **Belum diuji dengan printer fisik; Bluetooth/USB belum ada** |
 | 8 Inventory | ✅ sebagian | Bahan, konversi satuan, saldo awal/opname, waste, koreksi, kartu stok, stok minimum, supplier, PO + penerimaan (lihat `docs/inventory.md`). **Belum: resep/BOM, pengurangan stok saat penjualan, valuasi** — menunggu keputusan owner |
 | 9 Expenses/Report/HR | ✅ sebagian | Pengeluaran (laci/sumber lain, batas persetujuan opsional, void), dashboard & laporan penjualan/produk/pembayaran/kasir/batal-refund/pengeluaran/shift/pembelian/stok sebagai modal POS (lihat `docs/expenses-reports.md`). **Belum: HR/absensi/payroll, dashboard admin terpisah, lampiran bukti, export CSV, laba (butuh HPP)** |
-| 10 Hardening | ❌ | Backup/restore script **sudah diuji lokal**; security review, performance test, SOP belum |
+| 10 Hardening | ✅ sebagian | Tinjauan keamanan internal + 8 perbaikan, manajemen pengguna/perangkat (API), uji performa pada 30 ribu order, drill backup/restore (termasuk terenkripsi & kasus gagal), SOP draf (lihat `docs/security.md`, `docs/hardening.md`, `docs/sop.md`). **Belum: UAT, pentest independen, TLS di LAN, uji Docker/tablet/printer nyata, UI manajemen user** |
 | Capacitor/APK | ❌ | POS saat ini web app (PWA belum) |
 
 ## Langkah logis berikutnya

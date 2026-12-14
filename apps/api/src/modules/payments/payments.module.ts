@@ -101,6 +101,8 @@ export class PaymentsService {
   }
 
   async create(a: Actor, dto: CreatePaymentDto) {
+    // Izin dicek sebelum menyentuh data apa pun (tidak membedakan 404/403 bagi yang tak berwenang).
+    if (!hasPerm(a, dto.method === 'CASH' ? 'payment.cash' : 'payment.qris.verify')) throw forbidden();
     const events: Pending[] = [];
     const out = await this.db.tx(async (c) => {
       const existing = (await c.query<{ order_id: string }>('SELECT order_id FROM payments WHERE id=$1 AND store_id=$2', [dto.id, a.storeId])).rows[0];

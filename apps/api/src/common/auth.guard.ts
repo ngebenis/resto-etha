@@ -42,6 +42,10 @@ export class AuthGuard implements CanActivate {
     }
     const deviceHeader = req.headers['x-device-id'];
     const deviceId = typeof deviceHeader === 'string' && /^[0-9a-f-]{36}$/i.test(deviceHeader) ? deviceHeader : null;
+    if (deviceId) {
+      const dev = (await this.db.query<{ is_active: boolean }>('SELECT is_active FROM devices WHERE id=$1', [deviceId])).rows[0];
+      if (dev && !dev.is_active) throw new AppError('DEVICE_REVOKED', 'Perangkat ini dinonaktifkan', 403);
+    }
     const actor = await loadActor(this.db, claims.sub, deviceId, req.requestId);
     if (!actor) throw new AppError('UNAUTHORIZED', 'User tidak aktif', 401);
     req.actor = actor;

@@ -19,6 +19,7 @@ docker compose run --rm api node dist/db/cli.js seed   # sekali; membuat user ow
 PGHOST=... PGUSER=... PGPASSWORD=... PGDATABASE=resto_etha BACKUP_DIR=/mnt/backup scripts/backup.sh
 scripts/restore-test.sh /mnt/backup/resto_etha-<stamp>.dump      # restore ke DB sementara + cocokkan jumlah baris
 ```
+`restore-test.sh` membandingkan jumlah baris **semua** tabel, total uang (order/pembayaran/pengeluaran/refund), dan trigger; file `.enc` didekripsi dengan `BACKUP_ENCRYPT_PASSPHRASE`. Gagal (exit 1) bila beda, passphrase salah, atau file rusak.
 `backup.sh` memverifikasi isi dump (`pg_restore --list` memuat tabel inti), mengenkripsi bila `BACKUP_ENCRYPT_PASSPHRASE` diisi,
 dan menghapus backup lebih tua dari `BACKUP_RETENTION_DAYS`. **Salin folder backup ke media/host lain secara berkala**
 (belum diotomasi). Jalankan `restore-test.sh` berkala — backup yang tak pernah diuji restore dianggap belum ada.
@@ -29,3 +30,13 @@ dan menghapus backup lebih tua dari `BACKUP_RETENTION_DAYS`. **Salin folder back
 ## Upgrade / rollback
 1. Backup. 2. `git pull` + `docker compose up -d --build` (migrasi jalan otomatis). 3. Rollback: kembalikan image lama dan
 restore backup bila migrasi sudah mengubah skema (migrasi `down` hanya untuk development).
+
+## Uji performa
+```bash
+node scripts/perf-seed.cjs 30000 180   # DB terpisah `resto_perf` (menolak nama DB tanpa "perf")
+node scripts/perf-test.cjs             # memulai API di :3100; p95 operasional < 150 ms, laporan < 1500 ms
+```
+Hasil dan batasan: `docs/hardening.md`.
+
+## Keamanan
+Lihat `docs/security.md` (temuan, risiko tersisa, rotasi secret, pencabutan perangkat/pengguna) dan `docs/sop.md` (SOP kasir/dapur/manager/gangguan).

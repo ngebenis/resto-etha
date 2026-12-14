@@ -28,6 +28,9 @@ export interface AppConfig {
   loginMaxFailures: number;
   loginLockSec: number;
   loginRatePerMin: number;
+  swaggerEnabled: boolean;
+  /** Jumlah hop reverse proxy tepercaya (agar req.ip dan rate limit memakai IP klien asli). 0 = tidak ada. */
+  trustProxy: number;
   printWorker: boolean;
   printTimeoutMs: number;
   printMaxAttempts: number;
@@ -52,6 +55,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     loginMaxFailures: Number(env.LOGIN_MAX_FAILURES ?? 5),
     loginLockSec: Number(env.LOGIN_LOCK_SEC ?? 300),
     loginRatePerMin: Number(env.LOGIN_RATE_PER_MIN ?? 20),
+    trustProxy: Number(env.TRUST_PROXY ?? 0),
+    swaggerEnabled: (env.SWAGGER_ENABLED ?? (nodeEnv === 'production' ? 'false' : 'true')) === 'true',
     printWorker: (env.PRINT_WORKER ?? (nodeEnv === 'test' ? 'false' : 'true')) === 'true',
     printTimeoutMs: Number(env.PRINT_TIMEOUT_MS ?? 5000),
     printMaxAttempts: Number(env.PRINT_MAX_ATTEMPTS ?? 5),
@@ -60,6 +65,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     if (cfg.jwtAccessSecret.startsWith(DEV_SECRET) || cfg.jwtRefreshSecret.startsWith(DEV_SECRET)) {
       throw new Error('JWT_ACCESS_SECRET dan JWT_REFRESH_SECRET wajib diset pada production');
     }
+    if (cfg.jwtAccessSecret.length < 32 || cfg.jwtRefreshSecret.length < 32) throw new Error('JWT secret minimal 32 karakter pada production');
+    if (cfg.jwtAccessSecret === cfg.jwtRefreshSecret) throw new Error('JWT_ACCESS_SECRET dan JWT_REFRESH_SECRET harus berbeda');
     if (cfg.corsOrigins.includes('*')) throw new Error('CORS_ORIGINS tidak boleh * pada production');
   }
   return cfg;

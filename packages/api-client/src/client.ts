@@ -91,6 +91,8 @@ export class ApiClient {
           if (e instanceof ApiError && e.status === 401 && e.code === 'UNAUTHORIZED' && (await this.refresh())) {
             return await this.raw<T>(method, path, body, true);
           }
+          // Perangkat dicabut admin: sesi lokal tidak berguna lagi, paksa kembali ke layar login.
+          if (e instanceof ApiError && e.code === 'DEVICE_REVOKED') this.o.onSession(null);
           throw e;
         }
       } catch (e) {
