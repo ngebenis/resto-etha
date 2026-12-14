@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
-import type { DiningTable, Order } from '@resto/api-client';
-import { api, ApiError, uuid } from './lib/api';
+import type { DiningTable } from '@resto/api-client';
+import { ApiError } from './lib/api';
+import { openTable as openTableData } from './offline/data';
+import { startSyncLoop, useSync, flush } from './offline/sync';
+import { SyncBadge, SyncModal } from './screens/Sync';
 import { useRealtime } from './lib/realtime';
 import { useApp } from './lib/store';
 import { ConnBadge, Toast } from './lib/ui';
@@ -15,8 +18,11 @@ export default function App() {
   const [orderId, setOrderId] = useState<string | null>(null);
   const [shiftOpen, setShiftOpen] = useState(false);
   const [history, setHistory] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
+  const pending = useSync((s) => s.pending + s.problems);
   const { shift, reload } = useShift();
-  useEffect(() => { void boot(); }, [boot]);
+  useEffect(() => { void boot(); startSyncLoop(); }, [boot]);
+  useEffect(() => { if (me) void flush(); }, [me]);
   useRealtime(!!me);
 
   if (booting) return <div className="flex h-full items-center justify-center text-slate-500">Memuat…</div>;
@@ -26,8 +32,7 @@ export default function App() {
     try {
       if (t.status === 'EMPTY') {
         if (!can('order.create')) return fail(new Error('Anda tidak punya izin membuat order'));
-        const o = await api.post<Order>('/orders', { id: uuid(), tableId: t.id });
-        return setOrderId(o.id);
+        return setOrderId(await openTableData(t));
       }
       if (t.activeOrderId) setOrderId(t.activeOrderId);
     } catch (e) {
@@ -45,6 +50,7 @@ export default function App() {
       <header className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-2">
         <strong className="mr-2 text-lg">Resto Etha</strong>
         <ConnBadge />
+        <SyncBadge onClick={() => setSyncOpen(true)} />
         <span className="ml-auto text-sm text-slate-600">{me.fullName}</span>
         {can('cash_session.manage') && (
           <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => setShiftOpen(true)}>
@@ -52,12 +58,13 @@ export default function App() {
           </button>
         )}
         {can('order.refund') && <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => { setOrderId(null); setHistory(true); }}>Riwayat</button>}
-        <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => logout()}>Keluar</button>
+        <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => { if (pending > 0 && !confirm(`Ada ${pending} perubahan offline yang belum tersinkron. Perubahan tetap tersimpan di perangkat dan terkirim saat Anda masuk lagi. Keluar sekarang?`)) return; void logout(); }}>Keluar</button>
       </header>
       <main className="min-h-0 flex-1">
         {orderId ? <OrderScreen orderId={orderId} onBack={() => setOrderId(null)} /> : history ? <History onOpen={setOrderId} onBack={() => setHistory(false)} /> : <Floor onOpenTable={openTable} />}
       </main>
       {shiftOpen && shift !== undefined && <ShiftModal shift={shift} onClose={() => setShiftOpen(false)} onChanged={reload} />}
+      {syncOpen && <SyncModal onClose={() => setSyncOpen(false)} />}
       <Toast />
     </div>
   );

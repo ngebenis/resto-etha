@@ -58,6 +58,7 @@ export interface Product {
 export interface Catalog {
   categories: Category[];
   products: Product[];
+  charges: import('@resto/shared').ChargeRule[];
 }
 export interface OrderItem {
   id: string;
@@ -71,6 +72,7 @@ export interface OrderItem {
   cancelReason: string | null;
   kitchenStatus: ItemStatus | null;
   refundedQty: number;
+  priceFlag: 'OFFLINE_PRICE_DIFFERS' | null;
   modifiers: { id: string; name: string; priceDelta: number }[];
 }
 export interface Payment {
@@ -102,6 +104,8 @@ export interface Order {
   items: OrderItem[];
   payments: Payment[];
   refunds: Refund[];
+  /** true bila order dibuat/diubah di perangkat dan belum tersinkron (nilai total = estimasi). */
+  local?: boolean;
 }
 
 export interface Refund {

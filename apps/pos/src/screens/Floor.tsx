@@ -3,6 +3,7 @@ import type { DiningTable, Layout, LayoutItemInput } from '@resto/api-client';
 import { TABLE_SHAPE, TableShape, TableStatus, formatRupiah } from '@resto/shared';
 import { api, ApiError } from '../lib/api';
 import { useApp } from '../lib/store';
+import { isOffline, loadLayout } from '../offline/data';
 
 const STATUS: Record<TableStatus, { label: string; cls: string; icon: string }> = {
   EMPTY: { label: 'Kosong', cls: 'bg-white border-emerald-500 text-emerald-800', icon: '○' },
@@ -21,6 +22,8 @@ export function Floor({ onOpenTable }: { onOpenTable: (t: DiningTable) => void }
   const [draft, setDraft] = useState<Record<string, LayoutItemInput>>({});
   const [selected, setSelected] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
+  const [cachedAt, setCachedAt] = useState<number | null>(null);
+  const offline = useApp((s) => s.conn) === 'offline' || isOffline();
   const [conflict, setConflict] = useState(false);
   const [saving, setSaving] = useState(false);
   const editingRef = useRef(false);
@@ -30,7 +33,9 @@ export function Floor({ onOpenTable }: { onOpenTable: (t: DiningTable) => void }
   layoutRef.current = layout;
   const load = useCallback(async () => {
     try {
-      const l = await api.get<Layout>('/tables/layout');
+      const r = await loadLayout();
+      const l = r.layout;
+      setCachedAt(r.stale ? r.at : null);
       setLoadErr('');
       if (editingRef.current && layoutRef.current) {
         // Saat mode edit draft tidak boleh tertimpa; hanya beri tanda jika revision server berubah.
@@ -39,10 +44,10 @@ export function Floor({ onOpenTable }: { onOpenTable: (t: DiningTable) => void }
       }
       setLayout(l);
     } catch (e) {
-      setLoadErr(e instanceof ApiError ? e.message : 'Gagal memuat denah');
+      setLoadErr(e instanceof ApiError || e instanceof Error ? e.message : 'Gagal memuat denah');
     }
   }, []);
-  useEffect(() => { void load(); }, [load, tick]);
+  useEffect(() => { void load(); }, [load, tick, offline]);
 
   const tables = layout?.tables ?? [];
   const view = (t: DiningTable) => (editing && draft[t.id] ? { ...t, ...draft[t.id] } : t);
@@ -122,7 +127,7 @@ export function Floor({ onOpenTable }: { onOpenTable: (t: DiningTable) => void }
     <div className="flex h-full flex-col gap-3 p-3">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="mr-auto text-xl font-bold">{editing ? 'Edit Layout Meja' : 'Denah Meja'}</h2>
-        {!editing && can('table.layout.edit') && <button className="btn btn-ghost" onClick={startEdit} disabled={!layout}>✎ Edit layout</button>}
+        {!editing && can('table.layout.edit') && <button className="btn btn-ghost" onClick={startEdit} disabled={!layout || offline} title={offline ? 'Edit layout butuh koneksi ke server' : ''}>✎ Edit layout{offline && ' (butuh online)'}</button>}
         {editing && (
           <>
             {dirty && <span className="rounded-full bg-amber-100 px-3 py-1 text-sm font-medium text-amber-900">● Belum disimpan</span>}
@@ -132,6 +137,7 @@ export function Floor({ onOpenTable }: { onOpenTable: (t: DiningTable) => void }
         )}
       </div>
 
+      {cachedAt && <p className="rounded-lg bg-amber-50 p-3 text-amber-900">Mode offline: denah dari penyimpanan perangkat (terakhir diperbarui {new Date(cachedAt).toLocaleTimeString('id-ID')}). Status meja dari tablet lain mungkin belum terlihat.</p>}
       {loadErr && <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-700">⚠ {loadErr}. Mencoba lagi otomatis…</p>}
       {stale && !conflict && <p className="rounded-lg bg-amber-50 p-3 text-amber-900">Layout diubah dari perangkat lain. Jika Anda menyimpan, akan terjadi konflik.</p>}
       {conflict && (

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Catalog, DiningTable, Order, OrderItem } from '@resto/api-client';
 import { formatRupiah } from '@resto/shared';
-import { api, ApiError, uuid } from '../lib/api';
+import { api, ApiError } from '../lib/api';
+import * as data from '../offline/data';
 import { useApp } from '../lib/store';
 import { Modal, TextPrompt } from '../lib/ui';
 import { PaymentModal } from './Payment';
@@ -15,20 +16,26 @@ export function OrderScreen({ orderId, onBack }: { orderId: string; onBack: () =
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [cat, setCat] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [offlineView, setOfflineView] = useState(false);
+  const [catStale, setCatStale] = useState(false);
   const [modal, setModal] = useState<null | 'pay' | 'move' | 'cancel' | 'refund' | { cancelItem: OrderItem } | { note: OrderItem }>(null);
 
   const load = useCallback(async () => {
-    try { setOrder(await api.get<Order>(`/orders/${orderId}`)); } catch (e) { fail(e); }
+    try { const r = await data.loadOrder(orderId); setOrder(r.order); setOfflineView(r.offline); } catch (e) { fail(e); }
   }, [orderId, fail]);
   useEffect(() => { void load(); }, [load, tick]);
   useEffect(() => {
-    api.get<Catalog>('/menu/catalog').then((c) => { setCatalog(c); setCat(c.categories[0]?.id ?? null); }).catch(fail);
-  }, [fail]);
+    data.loadCatalog().then(({ catalog: c, stale }) => { setCatalog(c); setCatStale(stale); setCat((cur) => cur ?? c.categories[0]?.id ?? null); }).catch(fail);
+  }, [fail, tick]);
+  const offline = useApp((s) => s.conn) === 'offline' || data.isOffline();
+  const needOnline = offline ? 'Butuh koneksi ke server' : '';
 
   const act = async <T,>(fn: () => Promise<T>, ok?: string) => {
     setBusy(true);
     try { const r = await fn(); if (ok) notify(ok); await load(); return r; } catch (e) { fail(e); } finally { setBusy(false); }
   };
+
+  const actOnline = <T,>(fn: () => Promise<T>, ok?: string) => act(async () => { await data.requireSynced(orderId); return fn(); }, ok);
 
   const products = useMemo(() => catalog?.products.filter((p) => p.categoryId === cat) ?? [], [catalog, cat]);
   if (!order) return <div className="p-6 text-slate-500">Memuat order…</div>;
@@ -37,17 +44,10 @@ export function OrderScreen({ orderId, onBack }: { orderId: string; onBack: () =
   const live = order.items.filter((i) => i.status !== 'CANCELLED');
   const drafts = live.filter((i) => i.status === 'DRAFT');
 
-  const addProduct = (productId: string) => {
-    const existing = order.items.find((i) => i.productId === productId && i.status === 'DRAFT' && !i.note);
-    return act(() => existing
-      ? api.patch(`/orders/${orderId}/items/${existing.id}`, { quantity: existing.quantity + 1 })
-      : api.post(`/orders/${orderId}/items`, { items: [{ id: uuid(), productId, quantity: 1 }] }));
-  };
-  const changeQty = (i: OrderItem, d: number) => i.quantity + d < 1
-    ? act(() => api.post(`/orders/${orderId}/items/${i.id}/cancel`, { reason: 'Dihapus sebelum dikirim' }))
-    : act(() => api.patch(`/orders/${orderId}/items/${i.id}`, { quantity: i.quantity + d }));
+  const addProduct = (productId: string) => act(() => data.addProduct(order, productId));
+  const changeQty = (i: OrderItem, d: number) => act(() => data.setQty(order, i, i.quantity + d));
 
-  const checkoutAndPay = async () => { const o = await act(() => api.post<Order>(`/orders/${orderId}/checkout`)); if (o) setModal('pay'); };
+  const checkoutAndPay = async () => { const o = await actOnline(() => api.post<Order>(`/orders/${orderId}/checkout`)); if (o) setModal('pay'); };
 
   return (
     <div className="flex h-full flex-col md:flex-row">
@@ -58,6 +58,8 @@ export function OrderScreen({ orderId, onBack }: { orderId: string; onBack: () =
           <h2 className="text-xl font-bold">Meja {order.tableNumber ?? 'Takeaway'} <span className="text-base font-normal text-slate-500">#{order.orderNo}</span></h2>
           <StatusBadge status={order.status} />
         </div>
+        {(offline || catStale) && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">Mode offline: order tersimpan di perangkat dan dikirim otomatis saat tersambung. Kirim ke dapur, pembayaran, pindah meja, dan pembatalan butuh koneksi.{catStale && ' Menu dari penyimpanan perangkat.'}</p>}
+        {!offline && order.local && <p className="rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-900">Menyinkronkan perubahan ke server…</p>}
         <div className="flex gap-2 overflow-x-auto pb-1">
           {catalog?.categories.map((c) => (
             <button key={c.id} className={`btn whitespace-nowrap ${cat === c.id ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setCat(c.id)}>{c.name}</button>
@@ -86,6 +88,7 @@ export function OrderScreen({ orderId, onBack }: { orderId: string; onBack: () =
                 <div className="min-w-0 flex-1">
                   <div className="font-semibold">{i.name}</div>
                   {i.modifiers.map((m) => <div key={m.id} className="text-sm text-slate-500">+ {m.name}</div>)}
+                  {i.priceFlag === 'OFFLINE_PRICE_DIFFERS' && <div className="text-xs font-medium text-amber-800">⚠ Harga berbeda saat offline (memakai harga yang dilihat kasir)</div>}
                   {i.note && <div className="text-sm italic text-slate-500">“{i.note}”</div>}
                   {i.refundedQty > 0 && <div className="text-xs font-medium text-red-700">↩ {i.refundedQty} di-refund</div>}
                   <div className="mt-0.5 text-xs">
@@ -106,7 +109,7 @@ export function OrderScreen({ orderId, onBack }: { orderId: string; onBack: () =
                   ) : (
                     <>
                       <span className="text-lg font-semibold">×{i.quantity}</span>
-                      <button className="btn btn-ghost !min-h-10 ml-auto !px-3 text-sm text-red-700" disabled={!can('order.cancel_item')} title={can('order.cancel_item') ? '' : 'Butuh izin supervisor'} onClick={() => setModal({ cancelItem: i })}>Batalkan…</button>
+                      <button className="btn btn-ghost !min-h-10 ml-auto !px-3 text-sm text-red-700" disabled={!can('order.cancel_item') || offline} title={offline ? needOnline : can('order.cancel_item') ? '' : 'Butuh izin supervisor'} onClick={() => setModal({ cancelItem: i })}>Batalkan…</button>
                     </>
                   )}
                 </div>
@@ -127,25 +130,25 @@ export function OrderScreen({ orderId, onBack }: { orderId: string; onBack: () =
               {order.charges.map((c) => <Row key={c.code} l={`${c.name} (${c.rateBps / 100}%)`} v={c.amount} />)}
             </div>
           )}
-          <div className="flex items-baseline justify-between"><span className="text-lg">Total</span><span className="text-3xl font-bold">{formatRupiah(order.total)}</span></div>
+          <div className="flex items-baseline justify-between"><span className="text-lg">Total{order.local && <em className="ml-1 text-sm text-amber-700">(estimasi)</em>}</span><span className="text-3xl font-bold">{formatRupiah(order.total)}</span></div>
           {editable && (
             <>
-              <button className="btn btn-primary w-full" disabled={busy || drafts.length === 0} onClick={() => act(() => api.post(`/orders/${orderId}/send`), 'Terkirim ke dapur')}>
+              <button className="btn btn-primary w-full" disabled={busy || drafts.length === 0 || offline} title={needOnline} onClick={() => actOnline(() => api.post(`/orders/${orderId}/send`), 'Terkirim ke dapur')}>
                 🍳 Kirim ke dapur{drafts.length > 0 && ` (${drafts.reduce((s, i) => s + i.quantity, 0)})`}
               </button>
-              <button className="btn btn-ok w-full" disabled={busy || live.length === 0 || drafts.length > 0} onClick={checkoutAndPay}>
+              <button className="btn btn-ok w-full" disabled={busy || live.length === 0 || drafts.length > 0 || offline} title={needOnline} onClick={checkoutAndPay}>
                 Bayar{drafts.length > 0 && ' (kirim dulu ke dapur)'}
               </button>
               <div className="grid grid-cols-2 gap-2">
-                {can('order.move_table') && <button className="btn btn-ghost" onClick={() => setModal('move')}>⇄ Pindah meja</button>}
-                <button className="btn btn-ghost text-red-700" onClick={() => setModal('cancel')}>Batalkan order</button>
+                {can('order.move_table') && <button className="btn btn-ghost" disabled={offline} title={needOnline} onClick={() => setModal('move')}>⇄ Pindah meja</button>}
+                <button className="btn btn-ghost text-red-700" disabled={offline || offlineView} title={needOnline} onClick={() => setModal('cancel')}>Batalkan order</button>
               </div>
             </>
           )}
           {order.status === 'WAITING_PAYMENT' && (
             <>
               <button className="btn btn-ok w-full !min-h-14" onClick={() => setModal('pay')}>Bayar {formatRupiah(order.total)}</button>
-              <button className="btn btn-ghost w-full" disabled={busy} onClick={() => act(() => api.post(`/orders/${orderId}/reopen`), 'Pesanan dibuka kembali')}>Tambah pesanan (buka kembali)</button>
+              <button className="btn btn-ghost w-full" disabled={busy} onClick={() => actOnline(() => api.post(`/orders/${orderId}/reopen`), 'Pesanan dibuka kembali')}>Tambah pesanan (buka kembali)</button>
             </>
           )}
           {order.status === 'PAID' && (
@@ -168,15 +171,15 @@ export function OrderScreen({ orderId, onBack }: { orderId: string; onBack: () =
       {modal === 'move' && <MoveModal orderId={orderId} onClose={() => setModal(null)} onMoved={() => { setModal(null); void load(); }} />}
       {modal === 'cancel' && (
         <TextPrompt title="Batalkan seluruh order?" label="Alasan pembatalan" confirmText="Ya, batalkan order" onClose={() => setModal(null)}
-          onSubmit={async (reason) => { try { await api.post(`/orders/${orderId}/cancel`, { reason }); notify('Order dibatalkan'); onBack(); } catch (e) { fail(e); } }} />
+          onSubmit={async (reason) => { try { await data.requireSynced(orderId); await api.post(`/orders/${orderId}/cancel`, { reason }); notify('Order dibatalkan'); onBack(); } catch (e) { fail(e); } }} />
       )}
       {typeof modal === 'object' && modal && 'cancelItem' in modal && (
         <TextPrompt title={`Batalkan ${modal.cancelItem.name}?`} label="Alasan (dapur akan diberi tahu)" confirmText="Batalkan item" onClose={() => setModal(null)}
-          onSubmit={async (reason) => { await act(() => api.post(`/orders/${orderId}/items/${(modal.cancelItem).id}/cancel`, { reason }), 'Item dibatalkan'); setModal(null); }} />
+          onSubmit={async (reason) => { await actOnline(() => api.post(`/orders/${orderId}/items/${(modal.cancelItem).id}/cancel`, { reason }), 'Item dibatalkan'); setModal(null); }} />
       )}
       {typeof modal === 'object' && modal && 'note' in modal && (
         <TextPrompt title={`Catatan: ${modal.note.name}`} label="Contoh: tanpa sambal" confirmText="Simpan catatan" minLength={1} initial={modal.note.note ?? ''} onClose={() => setModal(null)}
-          onSubmit={async (note) => { await act(() => api.patch(`/orders/${orderId}/items/${(modal.note).id}`, { note })); setModal(null); }} />
+          onSubmit={async (note) => { await act(() => data.setNote(order, modal.note, note)); setModal(null); }} />
       )}
     </div>
   );

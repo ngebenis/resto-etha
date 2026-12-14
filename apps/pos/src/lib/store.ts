@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { ConnState, Me } from '@resto/api-client';
-import { api, errMsg, hasStoredSession, onSessionChange } from './api';
+import { ApiError, api, errMsg, hasStoredSession, onSessionChange } from './api';
+import { kvGet, kvSet } from '../offline/idb';
 
 interface AppState {
   me: Me | null;
@@ -30,13 +31,21 @@ export const useApp = create<AppState>((set, get) => ({
   boot: async () => {
     if (!hasStoredSession()) return set({ booting: false });
     try {
-      set({ me: await api.get<Me>('/auth/me'), booting: false });
-    } catch {
+      const me = await api.get<Me>('/auth/me');
+      void kvSet('me', me);
+      set({ me, booting: false });
+    } catch (e) {
+      // Server tidak terjangkau: tetap bisa bekerja offline memakai profil terakhir (izin tetap diperiksa server saat sinkronisasi).
+      if (e instanceof ApiError && e.isNetwork) {
+        const cached = await kvGet<Me>('me');
+        if (cached) return set({ me: cached, booting: false, conn: 'offline' });
+      }
       set({ me: null, booting: false });
     }
   },
   login: async (u, p) => {
     const me = await api.login(u.trim(), p, `Tablet POS ${navigator.platform || ''}`.trim(), 'POS');
+    void kvSet('me', me);
     set({ me });
   },
   logout: async () => {

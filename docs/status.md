@@ -8,7 +8,7 @@
 | 3 Floor plan & POS | ✅ sebagian | Denah 17 meja, edit layout drag-drop + revision, order/item/catatan, pindah meja, void dengan alasan. **Belum: split/merge bill** |
 | 4 KDS | ✅ | Station, tiket FIFO, delta, status, pembatalan terlihat, realtime + polling. Belum: banyak station UI |
 | 5 Pembayaran & shift | ✅ sebagian | Tunai, QRIS statis, snapshot charge, shift & selisih. Refund/koreksi order lunas ✅ (tunai & QRIS). **Belum: approval supervisor untuk tutup shift, `cash_movements`, laporan rekonsiliasi** |
-| 6 Offline-first | ❌ | Indikator Online/Offline saja; tidak ada SQLite, outbox, sync. Saat offline aksi gagal dengan pesan jelas |
+| 6 Offline-first | ✅ sebagian | Outbox + sync idempotent + penanganan konflik, teruji di browser dengan API benar-benar dimatikan (lihat `docs/offline.md`). **Penyimpanan lokal memakai IndexedDB, bukan SQLite/Capacitor (deviasi dari CLAUDE.md §3.1); belum ada APK; belum diuji di tablet Android nyata** |
 | 7 Printer | ❌ | |
 | 8 Inventory | ❌ | Hanya tabel `units_of_measure` |
 | 9 Expenses/Report/HR | ❌ | |
@@ -17,5 +17,5 @@
 
 ## Langkah logis berikutnya
 1. Konfirmasi asumsi di `docs/architecture.md` + data resmi menu/harga/pajak.
-2. Fase 6 (offline/outbox) — risiko terbesar; perlu perangkat Android nyata.
+2. Bungkus POS dengan Capacitor dan uji offline di tablet Android nyata (termasuk apakah IndexedDB WebView cukup, atau pindah ke SQLite).
 3. Admin dashboard (user/role, menu, laporan) + approval supervisor.

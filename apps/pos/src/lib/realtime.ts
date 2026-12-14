@@ -3,6 +3,7 @@ import { startRealtime } from '@resto/api-client';
 import { WS_EVENTS } from '@resto/shared';
 import { api, apiBase } from './api';
 import { useApp } from './store';
+import { flush } from '../offline/sync';
 
 /** Satu koneksi realtime untuk seluruh aplikasi POS. */
 export function useRealtime(enabled: boolean) {
@@ -14,7 +15,7 @@ export function useRealtime(enabled: boolean) {
       getToken: () => api.accessToken,
       events: Object.values(WS_EVENTS),
       onEvent: bump,
-      onState: setConn,
+      onState: (s) => { setConn(s); if (s === 'online') void flush(); },
       onResync: bump,
     });
   }, [enabled]);

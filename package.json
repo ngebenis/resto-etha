@@ -9,7 +9,7 @@
     "build": "npm run build:shared && npm run build -w @resto/api && npm run build -w @resto/pos && npm run build -w @resto/kds",
     "typecheck": "npm run build:shared && npm run typecheck -ws --if-present",
     "lint": "eslint .",
-    "test": "npm run build:shared && npm test -w @resto/shared && npm test -w @resto/api",
+    "test": "npm run build:shared && npm test -w @resto/shared && npm test -w @resto/pos && npm test -w @resto/api",
     "db:migrate": "npm run db:migrate -w @resto/api",
     "db:seed": "npm run db:seed -w @resto/api",
     "db:reset": "npm run db:reset -w @resto/api",
