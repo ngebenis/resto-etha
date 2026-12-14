@@ -1,0 +1,53 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { EscPos, PAPER_COLS, renderKitchenTicket, renderReceipt, toPrintable, wrapText } = require('../dist/cjs/index.js');
+
+const base = {
+  storeName: 'Resto Etha', orderNo: 'A-001', tableLabel: 'Meja 4', printedAt: '14/12/2026 19:05', cashier: 'Kasir',
+  items: [{ name: 'Cumi Saus Padang', quantity: 2, unitPrice: 45000, lineTotal: 90000 }, { name: 'Nasi Putih', quantity: 1, unitPrice: 5000, lineTotal: 5000, note: 'tanpa sambal' }],
+  subtotal: 95000, discount: 0, charges: [], total: 95000,
+};
+
+test('byte dimulai ESC @ dan berakhir perintah potong', () => {
+  const b = renderReceipt({ ...base, payment: { method: 'CASH', tendered: 100000, change: 5000 } }, 80).toBytes();
+  assert.deepEqual([...b.slice(0, 2)], [0x1b, 0x40]);
+  assert.deepEqual([...b.slice(-4)], [0x1d, 0x56, 0x42, 0x00]);
+});
+
+test('struk tunai: total, tunai, kembalian; tiap baris tidak melebihi lebar kertas', () => {
+  for (const w of [58, 80]) {
+    const t = renderReceipt({ ...base, payment: { method: 'CASH', tendered: 100000, change: 5000 } }, w).plainText();
+    assert.match(t, /TOTAL\s+Rp95\.000/);
+    assert.match(t, /Tunai\s+Rp100\.000/);
+    assert.match(t, /Kembali\s+Rp5\.000/);
+    for (const l of t.split('\n')) assert.ok(l.length <= PAPER_COLS[w], `"${l}" > ${PAPER_COLS[w]}`);
+  }
+});
+
+test('struk QRIS tidak memuat tunai/kembalian dan menyebut verifikasi kasir', () => {
+  const t = renderReceipt({ ...base, payment: { method: 'QRIS_STATIC', reference: 'TRX123' } }, 80).plainText();
+  assert.match(t, /QRIS \(terverifikasi kasir\)/);
+  assert.doesNotMatch(t, /Kembali/);
+  assert.match(t, /TRX123/);
+});
+
+test('cetak ulang diberi tanda SALINAN; diskon dan pajak muncul', () => {
+  const t = renderReceipt({ ...base, discount: 5000, charges: [{ name: 'Pajak', rateBps: 1000, amount: 9000 }], total: 99000, copyNo: 2, payment: { method: 'CASH', tendered: 100000, change: 1000 } }, 80).plainText();
+  assert.match(t, /SALINAN #2/);
+  assert.match(t, /Diskon\s+-Rp5\.000/);
+  assert.match(t, /Pajak \(10%\)\s+Rp9\.000/);
+});
+
+test('tiket dapur: tambahan, catatan, dan item', () => {
+  const t = renderKitchenTicket({ stationName: 'Dapur Utama', orderNo: 'A-001', tableLabel: 'Meja 4', batchNo: 2, printedAt: '19:05', items: [{ name: 'Es Teh', quantity: 3, note: 'kurang manis' }] }, 80).plainText();
+  assert.match(t, /TAMBAHAN #2/);
+  assert.match(t, /3 x Es Teh/);
+  assert.match(t, /CATATAN: kurang manis/);
+});
+
+test('karakter non-ASCII disanitasi dan kata panjang dipotong', () => {
+  assert.equal(toPrintable('Café — ikan\n'), 'Cafe ? ikan ');
+  assert.deepEqual(wrapText('a'.repeat(70), 32).map((l) => l.length), [32, 32, 6]);
+  const p = new EscPos(58).text('é'.repeat(5));
+  assert.ok(p.toBytes().every((x) => x < 0x80));
+});

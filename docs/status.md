@@ -9,7 +9,7 @@
 | 4 KDS | ✅ | Station, tiket FIFO, delta, status, pembatalan terlihat, realtime + polling. Belum: banyak station UI |
 | 5 Pembayaran & shift | ✅ sebagian | Tunai, QRIS statis, snapshot charge, shift & selisih. Refund/koreksi order lunas ✅ (tunai & QRIS). **Belum: approval supervisor untuk tutup shift, `cash_movements`, laporan rekonsiliasi** |
 | 6 Offline-first | ✅ sebagian | Outbox + sync idempotent + penanganan konflik, teruji di browser dengan API benar-benar dimatikan (lihat `docs/offline.md`). **Penyimpanan lokal memakai IndexedDB, bukan SQLite/Capacitor (deviasi dari CLAUDE.md §3.1); belum ada APK; belum diuji di tablet Android nyata** |
-| 7 Printer | ❌ | |
+| 7 Printer | ✅ sebagian | Struk + tiket dapur ESC/POS via LAN dari server, antrean + retry + cetak ulang diaudit, UI konfigurasi (lihat `docs/printing.md`). **Belum diuji dengan printer fisik; Bluetooth/USB belum ada** |
 | 8 Inventory | ❌ | Hanya tabel `units_of_measure` |
 | 9 Expenses/Report/HR | ❌ | |
 | 10 Hardening | ❌ | Backup/restore script **sudah diuji lokal**; security review, performance test, SOP belum |
@@ -17,5 +17,5 @@
 
 ## Langkah logis berikutnya
 1. Konfirmasi asumsi di `docs/architecture.md` + data resmi menu/harga/pajak.
-2. Bungkus POS dengan Capacitor dan uji offline di tablet Android nyata (termasuk apakah IndexedDB WebView cukup, atau pindah ke SQLite).
+2. Uji printer fisik (cetak tes, lebar kolom, pemotong) lalu bungkus POS dengan Capacitor dan uji offline di tablet Android nyata (termasuk apakah IndexedDB WebView cukup, atau pindah ke SQLite).
 3. Admin dashboard (user/role, menu, laporan) + approval supervisor.

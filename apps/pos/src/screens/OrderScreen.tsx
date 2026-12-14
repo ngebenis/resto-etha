@@ -6,6 +6,7 @@ import * as data from '../offline/data';
 import { useApp } from '../lib/store';
 import { Modal, TextPrompt } from '../lib/ui';
 import { PaymentModal } from './Payment';
+import { JOB_STATUS, PrintJob } from './Printers';
 import { RefundModal } from './Refund';
 
 const KITCHEN: Record<string, string> = { NEW: 'Baru di dapur', PREPARING: 'Dimasak', READY: 'Siap saji', SERVED: 'Disajikan', CANCELLED: 'Dibatalkan' };
@@ -18,7 +19,7 @@ export function OrderScreen({ orderId, onBack }: { orderId: string; onBack: () =
   const [busy, setBusy] = useState(false);
   const [offlineView, setOfflineView] = useState(false);
   const [catStale, setCatStale] = useState(false);
-  const [modal, setModal] = useState<null | 'pay' | 'move' | 'cancel' | 'refund' | { cancelItem: OrderItem } | { note: OrderItem }>(null);
+  const [modal, setModal] = useState<null | 'pay' | 'move' | 'cancel' | 'refund' | 'reprint' | { cancelItem: OrderItem } | { note: OrderItem }>(null);
 
   const load = useCallback(async () => {
     try { const r = await data.loadOrder(orderId); setOrder(r.order); setOfflineView(r.offline); } catch (e) { fail(e); }
@@ -160,6 +161,7 @@ export function OrderScreen({ orderId, onBack }: { orderId: string; onBack: () =
                   {order.refunds.map((r) => <div key={r.id}>↩ {formatRupiah(r.amount)} — {r.reason} ({r.byName})</div>)}
                 </div>
               )}
+              <ReceiptPrint orderId={orderId} tick={tick} canReprint={can('print.reprint')} onReprint={() => setModal('reprint')} />
               {can('order.refund') && order.refundedAmount < order.total && <button className="btn btn-danger w-full" onClick={() => setModal('refund')}>↩ Refund / koreksi</button>}
             </>
           )}
@@ -167,6 +169,10 @@ export function OrderScreen({ orderId, onBack }: { orderId: string; onBack: () =
       </aside>
 
       {modal === 'pay' && <PaymentModal order={order} onClose={() => { setModal(null); void load(); }} onPaid={() => { setModal(null); onBack(); }} />}
+      {modal === 'reprint' && (
+        <TextPrompt title="Cetak ulang struk" label="Alasan (struk akan bertanda SALINAN dan dicatat di audit)" confirmText="Cetak ulang" onClose={() => setModal(null)}
+          onSubmit={async (reason) => { try { await api.post('/print-jobs/receipt', { orderId, reason }); notify('Struk salinan dikirim ke printer'); setModal(null); } catch (e) { fail(e); } }} />
+      )}
       {modal === 'refund' && <RefundModal order={order} onClose={() => setModal(null)} onDone={() => { setModal(null); void load(); }} />}
       {modal === 'move' && <MoveModal orderId={orderId} onClose={() => setModal(null)} onMoved={() => { setModal(null); void load(); }} />}
       {modal === 'cancel' && (
@@ -209,5 +215,25 @@ function MoveModal({ orderId, onClose, onMoved }: { orderId: string; onClose: ()
       </div>
       {tables.every((t) => t.status !== 'EMPTY') && <p className="text-slate-500">Tidak ada meja kosong.</p>}
     </Modal>
+  );
+}
+
+function ReceiptPrint({ orderId, tick, canReprint, onReprint }: { orderId: string; tick: number; canReprint: boolean; onReprint: () => void }) {
+  const fail = useApp((s) => s.fail);
+  const [jobs, setJobs] = useState<PrintJob[] | null>(null);
+  const load = useCallback(() => { api.get<PrintJob[]>(`/print-jobs?orderId=${orderId}`).then(setJobs).catch(() => setJobs(null)); }, [orderId]);
+  useEffect(() => { load(); }, [load, tick]);
+  const last = jobs?.find((j) => j.kind === 'RECEIPT');
+  return (
+    <div className="space-y-2">
+      {last ? (
+        <p className="flex flex-wrap items-center gap-2 text-sm">
+          <span className={`rounded-full px-2 py-0.5 ${JOB_STATUS[last.status][1]}`}>Struk: {JOB_STATUS[last.status][0]}</span>
+          {last.lastError && last.status !== 'SENT' && <span className="text-red-700">{last.lastError}</span>}
+          {last.status === 'FAILED' && canReprint && <button className="btn btn-ghost !min-h-8 !px-3 text-sm" onClick={() => api.post(`/print-jobs/${last.id}/retry`).then(load).catch(fail)}>Coba lagi</button>}
+        </p>
+      ) : <p className="text-sm text-slate-500">Struk belum dicetak (belum ada printer struk aktif atau belum dikirim).</p>}
+      {canReprint && <button className="btn btn-ghost w-full" onClick={onReprint}>🖨 Cetak ulang struk</button>}
+    </div>
   );
 }

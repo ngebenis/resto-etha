@@ -41,6 +41,8 @@ export const PERMISSIONS = [
   'cash_session.manage',
   'report.view',
   'audit.view',
+  'printer.manage',
+  'print.reprint',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -55,6 +57,7 @@ export const WS_EVENTS = {
   KITCHEN_TICKET_CREATED: 'kitchen.ticket.created',
   KITCHEN_ITEM_STATUS_CHANGED: 'kitchen.item.status.changed',
   PAYMENT_VERIFIED: 'payment.verified',
+  PRINT_JOB_CHANGED: 'print.job.changed',
 } as const;
 
 export interface WsEnvelope<T = unknown> {

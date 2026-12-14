@@ -28,6 +28,9 @@ export interface AppConfig {
   loginMaxFailures: number;
   loginLockSec: number;
   loginRatePerMin: number;
+  printWorker: boolean;
+  printTimeoutMs: number;
+  printMaxAttempts: number;
 }
 
 const DEV_SECRET = 'dev-only-secret-change-me';
@@ -49,6 +52,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     loginMaxFailures: Number(env.LOGIN_MAX_FAILURES ?? 5),
     loginLockSec: Number(env.LOGIN_LOCK_SEC ?? 300),
     loginRatePerMin: Number(env.LOGIN_RATE_PER_MIN ?? 20),
+    printWorker: (env.PRINT_WORKER ?? (nodeEnv === 'test' ? 'false' : 'true')) === 'true',
+    printTimeoutMs: Number(env.PRINT_TIMEOUT_MS ?? 5000),
+    printMaxAttempts: Number(env.PRINT_MAX_ATTEMPTS ?? 5),
   };
   if (nodeEnv === 'production') {
     if (cfg.jwtAccessSecret.startsWith(DEV_SECRET) || cfg.jwtRefreshSecret.startsWith(DEV_SECRET)) {

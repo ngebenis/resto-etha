@@ -18,7 +18,12 @@ export class EventsGateway implements OnGatewayConnection {
   private readonly log = new Logger('WS');
   private seq = 0;
 
+  private readonly listeners: ((storeId: string, eventType: string, entityId: string, payload: unknown) => void)[] = [];
+
   constructor(private readonly db: DbService) {}
+
+  /** Pelanggan in-process (mis. antrean cetak). Dipanggil setelah transaksi commit, karena event baru dikirim sesudahnya. */
+  onEmit(fn: (storeId: string, eventType: string, entityId: string, payload: unknown) => void) { this.listeners.push(fn); }
 
   async handleConnection(client: Socket) {
     try {
@@ -45,5 +50,8 @@ export class EventsGateway implements OnGatewayConnection {
     };
     this.server?.to(`store:${storeId}`).emit(eventType, env);
     this.log.debug(`${eventType} ${entityId}`);
+    for (const fn of this.listeners) {
+      try { fn(storeId, eventType, entityId, payload); } catch (e) { this.log.error(`listener ${eventType}: ${(e as Error).message}`); }
+    }
   }
 }

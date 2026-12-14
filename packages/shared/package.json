@@ -15,7 +15,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && echo '{\"type\":\"commonjs\"}' > dist/cjs/package.json && echo '{\"type\":\"module\"}' > dist/esm/package.json",
     "typecheck": "tsc -p tsconfig.esm.json --noEmit",
-    "test": "node --test --experimental-strip-types src/money.test.ts"
+    "test": "node --test --experimental-strip-types src/money.test.ts&& node --test test/escpos.test.cjs"
   },
   "devDependencies": {}
 }

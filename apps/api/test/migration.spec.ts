@@ -23,7 +23,7 @@ afterAll(async () => {
 
 describe('migrasi & constraint pada database kosong', () => {
   it('up -> seed (dua kali, idempotent) -> down -> up', async () => {
-    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds', '0003_sync']);
+    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds', '0003_sync', '0004_printing']);
     expect(await migrateUp(pool)).toEqual([]);
     await seed(pool, cfg);
     await seed(pool, cfg);
@@ -31,13 +31,28 @@ describe('migrasi & constraint pada database kosong', () => {
     expect((await pool.query('SELECT count(*)::int n FROM roles')).rows[0].n).toBe(7);
     expect((await pool.query('SELECT count(*)::int n FROM units_of_measure')).rows[0].n).toBe(5);
     expect((await pool.query('SELECT count(*)::int n FROM users')).rows[0].n).toBe(4);
+    expect(await migrateDown(pool)).toBe('0004_printing');
+    expect((await pool.query(`SELECT count(*)::int n FROM information_schema.tables WHERE table_name IN ('printers','print_jobs')`)).rows[0].n).toBe(0);
     expect(await migrateDown(pool)).toBe('0003_sync');
     expect(await migrateDown(pool)).toBe('0002_refunds');
     expect((await pool.query(`SELECT count(*)::int n FROM information_schema.tables WHERE table_name='refunds'`)).rows[0].n).toBe(0);
     expect(await migrateDown(pool)).toBe('0001_init');
     expect((await pool.query(`SELECT count(*)::int n FROM information_schema.tables WHERE table_schema='public' AND table_name <> 'schema_migrations'`)).rows[0].n).toBe(0);
-    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds', '0003_sync']);
+    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds', '0003_sync', '0004_printing']);
     await seed(pool, cfg);
+  });
+
+  it('constraint printing: port/kertas tidak valid, stasiun hanya untuk dapur, cetak ulang wajib alasan', async () => {
+    const store = (await pool.query('SELECT id FROM stores')).rows[0].id;
+    const ins = (cols: string, vals: unknown[]) => pool.query(`INSERT INTO printers(store_id,${cols}) VALUES ($1,${vals.map((_, i) => `$${i + 2}`).join(',')})`, [store, ...vals]);
+    await expect(ins('name,role,host,port', ['p1', 'RECEIPT', '192.168.1.5', 70000])).rejects.toMatchObject({ code: '23514' });
+    await expect(ins('name,role,host,paper_width_mm', ['p2', 'RECEIPT', '192.168.1.5', 70])).rejects.toMatchObject({ code: '23514' });
+    const st = (await pool.query('SELECT id FROM kitchen_stations LIMIT 1')).rows[0].id;
+    await expect(ins('name,role,host,station_id', ['p3', 'RECEIPT', '192.168.1.5', st])).rejects.toMatchObject({ code: '23514' });
+    await ins('name,role,host', ['ok', 'RECEIPT', '192.168.1.5']);
+    const pr = (await pool.query(`SELECT id FROM printers WHERE name='ok'`)).rows[0].id;
+    await expect(pool.query(`INSERT INTO print_jobs(store_id,printer_id,kind,content,is_reprint) VALUES ($1,$2,'RECEIPT','\\x00',true)`, [store, pr])).rejects.toMatchObject({ code: '23514' });
+    await pool.query('DELETE FROM printers');
   });
 
   it('constraint: harga negatif, meja ganda, order aktif ganda, pembayaran tunai tidak konsisten ditolak', async () => {

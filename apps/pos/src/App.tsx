@@ -11,6 +11,7 @@ import { Floor } from './screens/Floor';
 import { History } from './screens/History';
 import { Login } from './screens/Login';
 import { OrderScreen } from './screens/OrderScreen';
+import { PrintersModal } from './screens/Printers';
 import { ShiftModal, useShift } from './screens/Shift';
 
 export default function App() {
@@ -19,6 +20,7 @@ export default function App() {
   const [shiftOpen, setShiftOpen] = useState(false);
   const [history, setHistory] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
+  const [printersOpen, setPrintersOpen] = useState(false);
   const pending = useSync((s) => s.pending + s.problems);
   const { shift, reload } = useShift();
   useEffect(() => { void boot(); startSyncLoop(); }, [boot]);
@@ -57,6 +59,7 @@ export default function App() {
             {shift === undefined ? 'Shift…' : shift ? '● Shift terbuka' : '○ Buka shift'}
           </button>
         )}
+        {can('printer.manage') && <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => setPrintersOpen(true)}>Printer</button>}
         {can('order.refund') && <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => { setOrderId(null); setHistory(true); }}>Riwayat</button>}
         <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => { if (pending > 0 && !confirm(`Ada ${pending} perubahan offline yang belum tersinkron. Perubahan tetap tersimpan di perangkat dan terkirim saat Anda masuk lagi. Keluar sekarang?`)) return; void logout(); }}>Keluar</button>
       </header>
@@ -64,6 +67,7 @@ export default function App() {
         {orderId ? <OrderScreen orderId={orderId} onBack={() => setOrderId(null)} /> : history ? <History onOpen={setOrderId} onBack={() => setHistory(false)} /> : <Floor onOpenTable={openTable} />}
       </main>
       {shiftOpen && shift !== undefined && <ShiftModal shift={shift} onClose={() => setShiftOpen(false)} onChanged={reload} />}
+      {printersOpen && <PrintersModal onClose={() => setPrintersOpen(false)} />}
       {syncOpen && <SyncModal onClose={() => setSyncOpen(false)} />}
       <Toast />
     </div>
