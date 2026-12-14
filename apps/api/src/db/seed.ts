@@ -9,7 +9,7 @@ const ROLE_DEFS: Record<string, { name: string; perms: Permission[] }> = {
   MANAGER: { name: 'Manager', perms: ALL.filter((p) => p !== 'role.manage') },
   SUPERVISOR: {
     name: 'Supervisor',
-    perms: ['table.view', 'menu.view', 'order.create', 'order.update', 'order.cancel_item', 'order.discount', 'order.move_table',
+    perms: ['table.view', 'menu.view', 'order.create', 'order.update', 'order.cancel_item', 'order.discount', 'order.move_table', 'order.refund',
       'kitchen.view', 'payment.cash', 'payment.qris.verify', 'cash_session.manage', 'report.view'],
   },
   CASHIER: {

@@ -81,7 +81,7 @@ export class OrdersService {
 
   async list(a: Actor, status?: string) {
     const rows = (await this.db.query(
-      `SELECT o.id, o.order_no AS "orderNo", t.table_number AS "tableNumber", o.status, o.total, o.created_at AS "createdAt"
+      `SELECT o.id, o.order_no AS "orderNo", t.table_number AS "tableNumber", o.status, o.total, o.refunded_amount AS "refundedAmount", o.created_at AS "createdAt"
          FROM orders o LEFT JOIN dining_tables t ON t.id=o.table_id
         WHERE o.store_id=$1 AND ($2::text IS NULL OR o.status=$2) AND ($2::text IS NOT NULL OR o.status IN ('OPEN','WAITING_PAYMENT'))
         ORDER BY o.created_at DESC LIMIT 200`, [a.storeId, status ?? null])).rows;

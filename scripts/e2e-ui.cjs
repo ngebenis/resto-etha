@@ -103,6 +103,25 @@ async function login(page, user, pass = 'demo123') {
   // kasir (tablet lain) menerima layout baru via realtime tanpa reload
   const pos = await kasir.getByRole('button', { name: /^Meja 2 / }).boundingBox();
   assert.ok(pos.x > 0);
+  // ===== Refund oleh manager atas order lunas =====
+  const rf = await mk(POS);
+  rf.on('dialog', (d) => d.accept());
+  await login(rf, 'manager');
+  await rf.getByRole('button', { name: '○ Buka shift' }).click();
+  await rf.getByLabel('Saldo kas awal (uang di laci)').fill('50000');
+  await rf.getByRole('button', { name: 'Buka shift', exact: true }).click();
+  await rf.getByText('Shift dibuka').waitFor();
+  await rf.getByRole('button', { name: 'Riwayat' }).click();
+  await rf.getByText('Rp100.000').first().click();
+  await rf.getByRole('button', { name: /Refund \/ koreksi/ }).click();
+  const row = rf.locator('li', { hasText: 'Es Teh' });
+  await row.getByRole('button', { name: '+' }).click();
+  await rf.getByPlaceholder('Alasan refund (wajib)').fill('Es teh salah pesanan');
+  await rf.getByText('Rp5.000').first().waitFor();
+  await rf.screenshot({ path: `${shots}/07-refund.png` });
+  await rf.getByRole('button', { name: 'Proses refund' }).click();
+  await rf.getByText(/Total di-refund: Rp5\.000/).waitFor();
+  log('manager refund 1 Es Teh dari order lunas: Rp5.000 tercatat, bersih Rp95.000');
   log('selesai');
   await browser.close();
 })().catch((e) => { console.error('GAGAL:', e.message); process.exit(1); });

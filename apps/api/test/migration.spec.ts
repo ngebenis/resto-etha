@@ -23,7 +23,7 @@ afterAll(async () => {
 
 describe('migrasi & constraint pada database kosong', () => {
   it('up -> seed (dua kali, idempotent) -> down -> up', async () => {
-    expect(await migrateUp(pool)).toEqual(['0001_init']);
+    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds']);
     expect(await migrateUp(pool)).toEqual([]);
     await seed(pool, cfg);
     await seed(pool, cfg);
@@ -31,9 +31,11 @@ describe('migrasi & constraint pada database kosong', () => {
     expect((await pool.query('SELECT count(*)::int n FROM roles')).rows[0].n).toBe(7);
     expect((await pool.query('SELECT count(*)::int n FROM units_of_measure')).rows[0].n).toBe(5);
     expect((await pool.query('SELECT count(*)::int n FROM users')).rows[0].n).toBe(4);
+    expect(await migrateDown(pool)).toBe('0002_refunds');
+    expect((await pool.query(`SELECT count(*)::int n FROM information_schema.tables WHERE table_name='refunds'`)).rows[0].n).toBe(0);
     expect(await migrateDown(pool)).toBe('0001_init');
     expect((await pool.query(`SELECT count(*)::int n FROM information_schema.tables WHERE table_schema='public' AND table_name <> 'schema_migrations'`)).rows[0].n).toBe(0);
-    expect(await migrateUp(pool)).toEqual(['0001_init']);
+    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds']);
     await seed(pool, cfg);
   });
 
@@ -52,6 +54,7 @@ describe('migrasi & constraint pada database kosong', () => {
     await expect(pool.query(
       `INSERT INTO payments(id, store_id, order_id, method, status, amount, tendered_amount, change_amount, created_by, verified_by, verified_at)
        VALUES (gen_random_uuid(), $1, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'CASH','VERIFIED',100,100,50,$2,$2,now())`, [store, user])).rejects.toMatchObject({ code: '23514' });
+    await expect(pool.query(`UPDATE orders SET refunded_amount = 5 WHERE id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'`)).rejects.toMatchObject({ code: '23514' }); // refund > total
     await expect(pool.query(`UPDATE orders SET discount = 5 WHERE id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'`)).rejects.toMatchObject({ code: '23514' });
   });
 });

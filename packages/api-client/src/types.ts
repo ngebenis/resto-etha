@@ -70,6 +70,7 @@ export interface OrderItem {
   lineTotal: number;
   cancelReason: string | null;
   kitchenStatus: ItemStatus | null;
+  refundedQty: number;
   modifiers: { id: string; name: string; priceDelta: number }[];
 }
 export interface Payment {
@@ -96,15 +97,37 @@ export interface Order {
   taxAmount: number;
   total: number;
   charges: ChargeLine[];
+  refundedAmount: number;
   version: number;
   items: OrderItem[];
   payments: Payment[];
+  refunds: Refund[];
+}
+
+export interface Refund {
+  id: string;
+  method: PaymentMethod;
+  amount: number;
+  reason: string;
+  reference: string | null;
+  createdAt: string;
+  byName: string;
+}
+export interface OrderSummary {
+  id: string;
+  orderNo: string;
+  tableNumber: number | null;
+  status: OrderStatus;
+  total: number;
+  refundedAmount: number;
+  createdAt: string;
 }
 export interface CashSession {
   id: string;
   openedAt: string;
   openingCash: number;
   cashSales: number;
+  cashRefunds: number;
   expectedCash: number;
 }
 export interface KitchenTicketItem {

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { calculateTotals, calculateChange, formatRupiah, roundHalfUp } from './money.ts';
+import { calculateTotals, calculateChange, calculateRefundAmount, formatRupiah, roundHalfUp } from './money.ts';
 
 const svc = { code: 'SERVICE', name: 'Service', kind: 'SERVICE', rateBps: 500, basis: 'SUBTOTAL', isActive: true } as const;
 const tax = { code: 'PB1', name: 'Pajak', kind: 'TAX', rateBps: 1000, basis: 'SUBTOTAL_PLUS_SERVICE', isActive: true } as const;
@@ -33,4 +33,17 @@ test('kembalian', () => {
 test('format rupiah', () => {
   assert.equal(formatRupiah(150000), 'Rp150.000');
   assert.equal(formatRupiah(0), 'Rp0');
+});
+
+test('refund proporsional dari total akhir; refund terakhir menutup sisa tanpa selisih pembulatan', () => {
+  // subtotal 100000, total 115500 (service+pajak), tiga refund 1/3 nilai
+  const o = { total: 115500, subtotal: 100000 };
+  const a = calculateRefundAmount({ ...o, refundedSoFar: 0 }, 33333, false); // 38499.6 -> 38500
+  assert.equal(a, 38500);
+  const b = calculateRefundAmount({ ...o, refundedSoFar: a }, 33333, false);
+  const c = calculateRefundAmount({ ...o, refundedSoFar: a + b }, 33334, true);
+  assert.equal(a + b + c, 115500);
+});
+test('refund tidak pernah melebihi sisa', () => {
+  assert.equal(calculateRefundAmount({ total: 1000, subtotal: 1000, refundedSoFar: 900 }, 1000, false), 100);
 });

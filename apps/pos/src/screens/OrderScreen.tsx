@@ -5,6 +5,7 @@ import { api, ApiError, uuid } from '../lib/api';
 import { useApp } from '../lib/store';
 import { Modal, TextPrompt } from '../lib/ui';
 import { PaymentModal } from './Payment';
+import { RefundModal } from './Refund';
 
 const KITCHEN: Record<string, string> = { NEW: 'Baru di dapur', PREPARING: 'Dimasak', READY: 'Siap saji', SERVED: 'Disajikan', CANCELLED: 'Dibatalkan' };
 
@@ -14,7 +15,7 @@ export function OrderScreen({ orderId, onBack }: { orderId: string; onBack: () =
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [cat, setCat] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [modal, setModal] = useState<null | 'pay' | 'move' | 'cancel' | { cancelItem: OrderItem } | { note: OrderItem }>(null);
+  const [modal, setModal] = useState<null | 'pay' | 'move' | 'cancel' | 'refund' | { cancelItem: OrderItem } | { note: OrderItem }>(null);
 
   const load = useCallback(async () => {
     try { setOrder(await api.get<Order>(`/orders/${orderId}`)); } catch (e) { fail(e); }
@@ -86,6 +87,7 @@ export function OrderScreen({ orderId, onBack }: { orderId: string; onBack: () =
                   <div className="font-semibold">{i.name}</div>
                   {i.modifiers.map((m) => <div key={m.id} className="text-sm text-slate-500">+ {m.name}</div>)}
                   {i.note && <div className="text-sm italic text-slate-500">“{i.note}”</div>}
+                  {i.refundedQty > 0 && <div className="text-xs font-medium text-red-700">↩ {i.refundedQty} di-refund</div>}
                   <div className="mt-0.5 text-xs">
                     {i.status === 'DRAFT' ? <span className="rounded bg-slate-200 px-1.5 py-0.5">Belum dikirim</span> : <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-emerald-800">{KITCHEN[i.kitchenStatus ?? 'NEW']}</span>}
                   </div>
@@ -146,11 +148,23 @@ export function OrderScreen({ orderId, onBack }: { orderId: string; onBack: () =
               <button className="btn btn-ghost w-full" disabled={busy} onClick={() => act(() => api.post(`/orders/${orderId}/reopen`), 'Pesanan dibuka kembali')}>Tambah pesanan (buka kembali)</button>
             </>
           )}
-          {order.status === 'PAID' && <p className="rounded-xl bg-emerald-50 p-3 text-center font-semibold text-emerald-800">✓ Lunas</p>}
+          {order.status === 'PAID' && (
+            <>
+              <p className="rounded-xl bg-emerald-50 p-3 text-center font-semibold text-emerald-800">✓ Lunas</p>
+              {order.refundedAmount > 0 && (
+                <div className="rounded-xl bg-red-50 p-3 text-sm text-red-900">
+                  <div className="font-semibold">Total di-refund: {formatRupiah(order.refundedAmount)} · Bersih {formatRupiah(order.total - order.refundedAmount)}</div>
+                  {order.refunds.map((r) => <div key={r.id}>↩ {formatRupiah(r.amount)} — {r.reason} ({r.byName})</div>)}
+                </div>
+              )}
+              {can('order.refund') && order.refundedAmount < order.total && <button className="btn btn-danger w-full" onClick={() => setModal('refund')}>↩ Refund / koreksi</button>}
+            </>
+          )}
         </div>
       </aside>
 
       {modal === 'pay' && <PaymentModal order={order} onClose={() => { setModal(null); void load(); }} onPaid={() => { setModal(null); onBack(); }} />}
+      {modal === 'refund' && <RefundModal order={order} onClose={() => setModal(null)} onDone={() => { setModal(null); void load(); }} />}
       {modal === 'move' && <MoveModal orderId={orderId} onClose={() => setModal(null)} onMoved={() => { setModal(null); void load(); }} />}
       {modal === 'cancel' && (
         <TextPrompt title="Batalkan seluruh order?" label="Alasan pembatalan" confirmText="Ya, batalkan order" onClose={() => setModal(null)}

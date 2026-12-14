@@ -77,3 +77,15 @@ export function formatRupiah(amount: number): string {
   const digits = Math.abs(Math.trunc(amount)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   return `${sign}Rp${digits}`;
 }
+
+/**
+ * Nilai refund: proporsional terhadap TOTAL AKHIR order (sudah termasuk diskon, service, pajak).
+ * Bila refund ini menghabiskan seluruh item, nilainya = sisa total yang belum di-refund (tanpa selisih pembulatan).
+ * Asumsi bisnis ini didokumentasikan di docs/architecture.md dan perlu dikonfirmasi owner.
+ */
+export function calculateRefundAmount(order: { total: number; subtotal: number; refundedSoFar: number }, linesValue: number, isFinal: boolean): number {
+  const remaining = order.total - order.refundedSoFar;
+  if (isFinal) return remaining;
+  if (order.subtotal <= 0 || linesValue < 0) throw new Error('data refund tidak valid');
+  return Math.min(remaining, roundHalfUp(order.total * linesValue, order.subtotal));
+}

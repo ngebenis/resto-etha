@@ -7,6 +7,7 @@ import { AuditService } from '../../common/audit.service';
 import { badRequest, conflict, forbidden, notFound } from '../../common/errors';
 import { EventsGateway } from '../../common/events.gateway';
 import { Actor, CurrentActor, hasPerm, RequirePermissions } from '../../common/request-context';
+import { cashTotals } from '../../common/cash';
 import { DbService } from '../../db/db.service';
 
 class CreatePaymentDto {
@@ -50,8 +51,8 @@ export class PaymentsService {
     const s = (await this.db.query(
       `SELECT id, opened_at AS "openedAt", opening_cash AS "openingCash", status FROM cash_sessions WHERE store_id=$1 AND opened_by=$2 AND status='OPEN'`, [a.storeId, a.id])).rows[0];
     if (!s) return null;
-    const cash = (await this.db.query<{ s: number }>(`SELECT COALESCE(SUM(amount),0)::numeric AS s FROM payments WHERE cash_session_id=$1 AND method='CASH' AND status='VERIFIED'`, [s.id])).rows[0].s;
-    return { ...s, cashSales: cash, expectedCash: s.openingCash + cash };
+    const t = await cashTotals(this.db, s.id);
+    return { ...s, cashSales: t.cashSales, cashRefunds: t.cashRefunds, expectedCash: t.expected };
   }
 
   async openSession(a: Actor, dto: OpenSessionDto) {
@@ -76,8 +77,7 @@ export class PaymentsService {
       if (s.opened_by !== a.id) throw forbidden('Shift hanya dapat ditutup oleh kasir yang membukanya');
       const pending = (await c.query(`SELECT 1 FROM payments WHERE cash_session_id=$1 AND status='PENDING_VERIFICATION'`, [sessionId])).rowCount;
       if (pending) throw conflict('PAYMENT_PENDING', 'Masih ada pembayaran QRIS menunggu verifikasi');
-      const cash = (await c.query<{ s: number }>(`SELECT COALESCE(SUM(amount),0)::numeric AS s FROM payments WHERE cash_session_id=$1 AND method='CASH' AND status='VERIFIED'`, [sessionId])).rows[0].s;
-      const expected = s.opening_cash + cash;
+      const expected = (await cashTotals(c, sessionId)).expected;
       const diff = dto.countedCash - expected;
       if (diff !== 0 && !dto.reason) throw badRequest('DIFFERENCE_REASON_REQUIRED', 'Alasan selisih kas wajib diisi');
       await c.query(

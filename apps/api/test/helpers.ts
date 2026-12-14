@@ -16,7 +16,7 @@ export async function startApp(): Promise<INestApplication> {
 
 /** Bersihkan data transaksi & kembalikan master data ke kondisi seed. */
 export async function resetState() {
-  await pool.query(`TRUNCATE payments, cash_sessions, kitchen_ticket_items, kitchen_tickets, order_table_history, order_events,
+  await pool.query(`TRUNCATE refund_items, refunds, payments, cash_sessions, kitchen_ticket_items, kitchen_tickets, order_table_history, order_events,
     order_item_modifiers, order_items, orders, order_counters, audit_logs, refresh_tokens RESTART IDENTITY CASCADE`);
   await pool.query(`UPDATE dining_tables SET status='EMPTY'`);
   await pool.query(`UPDATE charge_rules SET is_active=false, rate_bps=0, basis='SUBTOTAL'`);

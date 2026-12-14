@@ -33,6 +33,7 @@ export const PERMISSIONS = [
   'order.cancel_item',
   'order.discount',
   'order.move_table',
+  'order.refund',
   'kitchen.view',
   'kitchen.update',
   'payment.cash',

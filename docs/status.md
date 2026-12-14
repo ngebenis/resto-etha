@@ -7,7 +7,7 @@
 | 2 Auth & master data | ✅ sebagian | Login/refresh/logout, role+permission seed, device register saat login, store/area/meja, kategori/produk (+riwayat harga). **Belum ada API/UI kelola user, role, device; modifier hanya skema + validasi di order (belum ada API master modifier)** |
 | 3 Floor plan & POS | ✅ sebagian | Denah 17 meja, edit layout drag-drop + revision, order/item/catatan, pindah meja, void dengan alasan. **Belum: split/merge bill** |
 | 4 KDS | ✅ | Station, tiket FIFO, delta, status, pembatalan terlihat, realtime + polling. Belum: banyak station UI |
-| 5 Pembayaran & shift | ✅ sebagian | Tunai, QRIS statis, snapshot charge, shift & selisih. **Belum: approval supervisor, `cash_movements`, laporan rekonsiliasi, refund/koreksi** |
+| 5 Pembayaran & shift | ✅ sebagian | Tunai, QRIS statis, snapshot charge, shift & selisih. Refund/koreksi order lunas ✅ (tunai & QRIS). **Belum: approval supervisor untuk tutup shift, `cash_movements`, laporan rekonsiliasi** |
 | 6 Offline-first | ❌ | Indikator Online/Offline saja; tidak ada SQLite, outbox, sync. Saat offline aksi gagal dengan pesan jelas |
 | 7 Printer | ❌ | |
 | 8 Inventory | ❌ | Hanya tabel `units_of_measure` |

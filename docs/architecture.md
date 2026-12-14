@@ -19,12 +19,19 @@
 | Tiket tambahan | kirim ke-2 dst. per station → `kitchen_tickets.batch_no > 1` |
 | Tunai | butuh shift terbuka; `tendered = amount + change` (CHECK DB) |
 | QRIS statis | `PENDING_VERIFICATION` → kasir isi referensi merchant → `VERIFIED`. Order **tidak** lunas sebelum itu. Tidak masuk saldo kas tunai |
+| Refund / koreksi (setelah lunas) | `POST /orders/:id/refunds` (izin `order.refund`: Owner, Manager, Supervisor). Order tetap `PAID`; tabel `refunds` + `refund_items`, `orders.refunded_amount` (CHECK ≤ total). Per item & qty, alasan wajib, idempotent lewat `id` client, order dikunci agar refund bersamaan tidak melebihi sisa qty |
+| Nilai refund | Proporsional dari **total akhir** (`total × nilai item / subtotal`, half-up); refund yang menghabiskan semua item = sisa total persis (tanpa selisih pembulatan) |
+| Refund tunai | Dari laci shift pengeluar: butuh shift terbuka & saldo cukup; mengurangi saldo kas sistem shift (`cashRefunds`) |
+| Refund QRIS | Dana dikembalikan manual di luar sistem; referensi bukti transfer wajib; tidak mempengaruhi kas laci |
 | Cash-out QRIS | **tidak diimplementasikan** (default nonaktif, butuh izin tertulis acquirer) |
 | Tutup shift | expected = saldo awal + tunai terverifikasi; selisih ≠ 0 wajib alasan; hanya pembuka shift yang bisa menutup |
 
 ## Asumsi yang perlu dikonfirmasi owner
 1. Basis & urutan pajak/service (saat ini service → pajak atas subtotal+service, bila diaktifkan).
-2. Item yang sudah `SERVED` tidak bisa dibatalkan lewat API (harus lewat refund — belum ada).
+2. Item yang sudah `SERVED` **sebelum dibayar** masih tidak bisa dibatalkan (hanya setelah lunas lewat refund). Bila perlu, bisa ditambah pembatalan khusus supervisor.
 3. Tidak ada split payment; satu pembayaran terverifikasi per order.
 4. Tutup shift tidak memerlukan approval supervisor (belum ada kebijakan).
 5. Order takeaway (tanpa meja) didukung di API (`tableId` opsional) tetapi belum ada UI-nya.
+6. Rumus nilai refund (proporsional dari total akhir) dan siapa yang berhak refund (Owner/Manager/Supervisor).
+7. Stok: belum ada modul inventory. Saat ada, aturan pengembalian stok untuk refund harus ditetapkan (usulan: bahan yang sudah dimasak = waste, tidak kembali).
+8. Tidak ada batas nilai refund atau approval berlapis.

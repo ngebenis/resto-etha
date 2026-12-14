@@ -6,9 +6,9 @@ Monorepo: NestJS + PostgreSQL (API), React/Vite/Tailwind (POS tablet, KDS).
 ## Status (jujur)
 
 Selesai & teruji: **Fase 1–3, 4, dan 5** dari CLAUDE.md §16 (fondasi, auth/RBAC, master data, denah 17 meja +
-edit layout ber-revision, order/POS, KDS dengan tiket tambahan, tunai & QRIS statis + verifikasi kasir, shift kas).
+edit layout ber-revision, order/POS, KDS dengan tiket tambahan, tunai & QRIS statis + verifikasi kasir, shift kas, refund/koreksi order lunas).
 **Belum dikerjakan:** offline-first SQLite/outbox/sync (Fase 6), printer ESC/POS (7), inventory/resep/purchasing (8),
-expenses/laporan/HR/dashboard admin (9), Capacitor/APK, split/merge bill, refund/koreksi order lunas, hardening (10).
+expenses/laporan/HR/dashboard admin (9), Capacitor/APK, split/merge bill, pembatalan item yang sudah disajikan sebelum bayar, hardening (10).
 Rincian: [docs/status.md](docs/status.md). **Aplikasi belum siap operasional** (lihat §18 CLAUDE.md).
 
 ## Menjalankan (development)
