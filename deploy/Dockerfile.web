@@ -1,0 +1,15 @@
+# Build satu aplikasi web (pos | kds): docker build --build-arg APP=pos -f deploy/Dockerfile.web .
+FROM node:22-slim AS build
+ARG APP=pos
+ARG VITE_API_URL=
+WORKDIR /app
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY packages packages
+COPY apps/${APP} apps/${APP}
+RUN npm ci -w @resto/${APP} -w @resto/shared -w @resto/api-client --include-workspace-root
+RUN npm run build -w @resto/shared && VITE_API_URL=${VITE_API_URL} npm run build -w @resto/${APP}
+
+FROM nginx:1.27-alpine
+ARG APP=pos
+COPY --from=build /app/apps/${APP}/dist /usr/share/nginx/html
+EXPOSE 80

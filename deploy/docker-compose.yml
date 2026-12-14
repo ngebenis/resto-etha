@@ -1,0 +1,61 @@
+# Server lokal restoran. BELUM DIUJI di lingkungan pengembangan (tidak ada Docker daemon) — uji di server sebenarnya.
+# Jalankan:  cd deploy && cp .env.example .env && (edit .env) && docker compose up -d --build
+# Seed awal (sekali):  docker compose run --rm api node dist/db/cli.js seed
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    # Sengaja TIDAK ada `ports:` — PostgreSQL hanya dapat diakses dari jaringan internal compose.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      retries: 5
+  api:
+    build: { context: .., dockerfile: deploy/Dockerfile.api }
+    restart: unless-stopped
+    depends_on: { postgres: { condition: service_healthy } }
+    environment:
+      NODE_ENV: production
+      API_PORT: 3000
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+      SEED_OWNER_PASSWORD: ${SEED_OWNER_PASSWORD}
+      CORS_ORIGINS: ${CORS_ORIGINS}
+      APP_TIMEZONE: ${APP_TIMEZONE}
+    ports: ["3000:3000"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      retries: 5
+  pos:
+    build: { context: .., dockerfile: deploy/Dockerfile.web, args: { APP: pos } }
+    restart: unless-stopped
+    ports: ["8080:80"]
+  kds:
+    build: { context: .., dockerfile: deploy/Dockerfile.web, args: { APP: kds } }
+    restart: unless-stopped
+    ports: ["8081:80"]
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on: { postgres: { condition: service_healthy } }
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+      BACKUP_DIR: /backups
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      BACKUP_ENCRYPT_PASSPHRASE: ${BACKUP_ENCRYPT_PASSPHRASE:-}
+    volumes:
+      - ../scripts/backup.sh:/backup.sh:ro
+      - ./backups:/backups   # SALIN folder ini secara berkala ke media/host lain (lihat docs/operations.md)
+    entrypoint: ["/bin/sh", "-c", "apk add --no-cache bash openssl >/dev/null && while true; do bash /backup.sh || echo BACKUP GAGAL; sleep 86400; done"]
+volumes:
+  pgdata:

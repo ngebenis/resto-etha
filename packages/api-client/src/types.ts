@@ -1,0 +1,130 @@
+import type { ChargeLine, ItemStatus, OrderStatus, PaymentMethod, PaymentStatus, TableShape, TableStatus } from '@resto/shared';
+
+export interface Session {
+  accessToken: string;
+  refreshToken: string;
+}
+export interface Me {
+  id: string;
+  username: string;
+  fullName: string;
+  storeId: string;
+  permissions: string[];
+}
+export interface DiningTable {
+  id: string;
+  tableNumber: number;
+  name: string | null;
+  areaId: string;
+  capacity: number | null;
+  shape: TableShape;
+  positionX: number;
+  positionY: number;
+  width: number;
+  height: number;
+  status: TableStatus;
+  layoutVersion: number;
+  activeOrderId: string | null;
+  activeOrderTotal: number | null;
+}
+export interface Layout {
+  revision: number;
+  areas: { id: string; name: string }[];
+  tables: DiningTable[];
+}
+export interface LayoutItemInput {
+  id: string;
+  positionX: number;
+  positionY: number;
+  width: number;
+  height: number;
+  shape: TableShape;
+}
+export interface Category {
+  id: string;
+  name: string;
+  sortOrder: number;
+}
+export interface Product {
+  id: string;
+  categoryId: string;
+  sku: string | null;
+  name: string;
+  description: string;
+  price: number;
+  isAvailable: boolean;
+  isSample: boolean;
+}
+export interface Catalog {
+  categories: Category[];
+  products: Product[];
+}
+export interface OrderItem {
+  id: string;
+  productId: string;
+  name: string;
+  unitPrice: number;
+  quantity: number;
+  note: string | null;
+  status: 'DRAFT' | 'SENT' | 'CANCELLED';
+  lineTotal: number;
+  cancelReason: string | null;
+  kitchenStatus: ItemStatus | null;
+  modifiers: { id: string; name: string; priceDelta: number }[];
+}
+export interface Payment {
+  id: string;
+  orderId: string;
+  method: PaymentMethod;
+  status: PaymentStatus;
+  amount: number;
+  tenderedAmount: number | null;
+  changeAmount: number | null;
+  reference: string | null;
+}
+export interface Order {
+  id: string;
+  orderNo: string;
+  tableId: string | null;
+  tableNumber: number | null;
+  status: OrderStatus;
+  guestCount: number | null;
+  note: string | null;
+  subtotal: number;
+  discount: number;
+  serviceAmount: number;
+  taxAmount: number;
+  total: number;
+  charges: ChargeLine[];
+  version: number;
+  items: OrderItem[];
+  payments: Payment[];
+}
+export interface CashSession {
+  id: string;
+  openedAt: string;
+  openingCash: number;
+  cashSales: number;
+  expectedCash: number;
+}
+export interface KitchenTicketItem {
+  id: string;
+  orderItemId: string;
+  name: string;
+  quantity: number;
+  note: string | null;
+  status: 'NEW' | 'PREPARING' | 'READY' | 'SERVED' | 'CANCELLED';
+  cancelReason: string | null;
+  modifiers: string[];
+}
+export interface KitchenTicket {
+  id: string;
+  batchNo: number;
+  additional: boolean;
+  createdAt: string;
+  stationId: string;
+  orderId: string;
+  orderNo: string;
+  tableNumber: number | null;
+  items: KitchenTicketItem[];
+}
