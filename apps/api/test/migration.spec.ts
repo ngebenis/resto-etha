@@ -24,7 +24,7 @@ afterAll(async () => {
 
 describe('migrasi & constraint pada database kosong', () => {
   it('up -> seed (dua kali, idempotent) -> down -> up', async () => {
-    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds', '0003_sync', '0004_printing', '0005_inventory', '0006_expenses']);
+    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds', '0003_sync', '0004_printing', '0005_inventory', '0006_expenses', '0007_payroll']);
     expect(await migrateUp(pool)).toEqual([]);
     await seed(pool, cfg);
     await seed(pool, cfg);
@@ -32,6 +32,8 @@ describe('migrasi & constraint pada database kosong', () => {
     expect((await pool.query('SELECT count(*)::int n FROM roles')).rows[0].n).toBe(7);
     expect((await pool.query('SELECT count(*)::int n FROM units_of_measure')).rows[0].n).toBe(5);
     expect((await pool.query('SELECT count(*)::int n FROM users')).rows[0].n).toBe(4);
+    expect(await migrateDown(pool)).toBe('0007_payroll');
+    expect((await pool.query(`SELECT count(*)::int n FROM information_schema.tables WHERE table_name IN ('employees','payroll_payouts')`)).rows[0].n).toBe(0);
     expect(await migrateDown(pool)).toBe('0006_expenses');
     expect((await pool.query(`SELECT count(*)::int n FROM information_schema.tables WHERE table_name='expenses'`)).rows[0].n).toBe(0);
     expect(await migrateDown(pool)).toBe('0005_inventory');
@@ -42,7 +44,7 @@ describe('migrasi & constraint pada database kosong', () => {
     expect((await pool.query(`SELECT count(*)::int n FROM information_schema.tables WHERE table_name='refunds'`)).rows[0].n).toBe(0);
     expect(await migrateDown(pool)).toBe('0001_init');
     expect((await pool.query(`SELECT count(*)::int n FROM information_schema.tables WHERE table_schema='public' AND table_name <> 'schema_migrations'`)).rows[0].n).toBe(0);
-    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds', '0003_sync', '0004_printing', '0005_inventory', '0006_expenses']);
+    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds', '0003_sync', '0004_printing', '0005_inventory', '0006_expenses', '0007_payroll']);
     await seed(pool, cfg);
   });
 
@@ -62,6 +64,22 @@ describe('migrasi & constraint pada database kosong', () => {
     await expect(ins({ status: 'APPROVED', approved_by: null })).rejects.toMatchObject({ code: '23514' });
     await ins({});
     await pool.query('DELETE FROM expenses');
+  });
+
+  it('constraint payroll: nominal tidak negatif, bonus butuh catatan, satu hari hadir aktif per karyawan, total pembayaran konsisten', async () => {
+    const store = (await pool.query('SELECT id FROM stores')).rows[0].id;
+    const user = (await pool.query('SELECT id FROM users LIMIT 1')).rows[0].id;
+    const emp = (await pool.query(`INSERT INTO employees(store_id, full_name, daily_wage) VALUES ($1,'Uji',1000) RETURNING id`, [store])).rows[0].id;
+    await expect(pool.query(`INSERT INTO employees(store_id, full_name, daily_wage) VALUES ($1,'Neg',-1)`, [store])).rejects.toMatchObject({ code: '23514' });
+    const att = (over = '', id = randomUUID()) => pool.query(`INSERT INTO attendance_days(id, store_id, employee_id, work_date, wage, daily_bonus ${over ? ', daily_bonus_note' : ''}, recorded_by) VALUES ($1,$2,$3,'2026-01-01',1000, ${over ? '500, $5' : '0'}, $4)`, over ? [id, store, emp, user, over] : [id, store, emp, user]);
+    await expect(pool.query(`INSERT INTO attendance_days(id, store_id, employee_id, work_date, wage, daily_bonus, recorded_by) VALUES ($1,$2,$3,'2026-01-02',1000,500,$4)`, [randomUUID(), store, emp, user])).rejects.toMatchObject({ code: '23514' });
+    await att();
+    await expect(att()).rejects.toMatchObject({ code: '23505' });
+    await expect(pool.query(`INSERT INTO payroll_payouts(id, store_id, employee_id, paid_date, up_to_date, wage_total, weekend_total, daily_bonus_total, extra_total, amount, source, paid_by)
+      VALUES ($1,$2,$3,'2026-01-01','2026-01-01',1000,0,0,0,999,'OTHER',$4)`, [randomUUID(), store, emp, user])).rejects.toMatchObject({ code: '23514' });
+    await expect(pool.query(`INSERT INTO payroll_payouts(id, store_id, employee_id, paid_date, up_to_date, wage_total, weekend_total, daily_bonus_total, extra_total, amount, source, paid_by)
+      VALUES ($1,$2,$3,'2026-01-01','2026-01-01',1000,0,0,0,1000,'CASH_DRAWER',$4)`, [randomUUID(), store, emp, user])).rejects.toMatchObject({ code: '23514' });
+    await pool.query('DELETE FROM attendance_days'); await pool.query('DELETE FROM employees');
   });
 
   it('constraint printing: port/kertas tidak valid, stasiun hanya untuk dapur, cetak ulang wajib alasan', async () => {

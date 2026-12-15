@@ -9,7 +9,8 @@ afterAll(async () => { await app.close(); await pool.end(); });
 beforeEach(async () => {
   await resetState();
   // pulihkan kondisi seed untuk pengguna yang diubah tes
-  await pool.query(`UPDATE users SET is_active=true`);
+  await pool.query(`UPDATE users SET is_active=true WHERE username <> 'hrtes'`);
+  await pool.query(`UPDATE users SET is_active=false WHERE username='hrtes'`); // user bantu dari tes lain (punya user.manage)
   await pool.query(`UPDATE users SET password_hash=(SELECT password_hash FROM users WHERE username='manager') WHERE username IN ('kasir','dapur')`);
   await pool.query(`UPDATE devices SET is_active=true`);
 });

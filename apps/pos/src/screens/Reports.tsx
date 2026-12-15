@@ -9,7 +9,7 @@ interface Rep { range?: { from: string; to: string }; rows?: Row[]; totals?: Row
 
 const TABS = [
   ['dashboard', 'Ringkasan'], ['sales', 'Penjualan'], ['products', 'Produk'], ['payments', 'Pembayaran'], ['cashiers', 'Kasir'],
-  ['voids', 'Batal & refund'], ['expenses', 'Pengeluaran'], ['shifts', 'Shift'],
+  ['voids', 'Batal & refund'], ['expenses', 'Pengeluaran'], ['payroll', 'Gaji'], ['shifts', 'Shift'],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -36,7 +36,7 @@ const Stat = ({ label, value, sub }: { label: string; value: string; sub?: strin
 );
 
 export function ReportsModal({ onClose }: { onClose: () => void }) {
-  const { fail, tick } = useApp();
+  const { fail, tick, can } = useApp();
   const [tab, setTab] = useState<Tab>('dashboard');
   const [from, setFrom] = useState(shift(today(), -6));
   const [to, setTo] = useState(today());
@@ -57,7 +57,7 @@ export function ReportsModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Laporan" onClose={onClose} wide>
       <div className="mb-3 flex flex-wrap gap-2" role="tablist">
-        {TABS.map(([k, label]) => <button key={k} role="tab" aria-selected={tab === k} className={`btn !min-h-10 text-sm ${tab === k ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab(k)}>{label}</button>)}
+        {TABS.filter(([k]) => k !== 'payroll' || can('hr.view')).map(([k, label]) => <button key={k} role="tab" aria-selected={tab === k} className={`btn !min-h-10 text-sm ${tab === k ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab(k)}>{label}</button>)}
       </div>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
         {tab !== 'dashboard' && <><label htmlFor="rp-from">Dari</label><input id="rp-from" type="date" className="rounded-lg border border-slate-300 p-2" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} /></>}
@@ -85,8 +85,13 @@ export function ReportsModal({ onClose }: { onClose: () => void }) {
             <Table rows={rows} foot={data.totals} cols={[['category', 'Kategori'], ['count', 'Jumlah'], ['drawer', 'Dari laci', rp], ['other', 'Sumber lain', rp], ['amount', 'Total', rp]]} />
             <p className="mt-2 text-xs text-slate-500">{data.note}</p>
           </>}
+          {tab === 'payroll' && <>
+            <Table rows={rows} foot={data.totals} cols={[['name', 'Karyawan'], ['days', 'Hari'], ['wage', 'Upah', rp], ['weekend', 'Bonus akhir pekan', rp], ['dailyBonus', 'Bonus harian', rp], ['extra', 'Bonus ekstra', rp], ['total', 'Total', rp], ['paid', 'Dibayar', rp], ['unpaid', 'Belum dibayar', rp]]} />
+            {data.payoutsByPaidDate != null && <p className="mt-2 text-sm text-slate-600">Kas keluar untuk upah pada periode ini (menurut tanggal bayar): laci {rp((data.payoutsByPaidDate as Row).fromDrawer)} · sumber lain {rp((data.payoutsByPaidDate as Row).fromOther)}</p>}
+            <p className="mt-1 text-xs text-slate-500">{data.note}</p>
+          </>}
           {tab === 'shifts' && <>
-            <Table rows={rows} foot={data.totals} cols={[['cashierName', 'Kasir'], ['closedAt', 'Ditutup', dt], ['opening', 'Awal', rp], ['cashSales', 'Penjualan tunai', rp], ['cashRefunds', 'Refund', rp], ['cashExpenses', 'Pengeluaran', rp], ['expected', 'Seharusnya', rp], ['counted', 'Dihitung', rp], ['difference', 'Selisih', rp], ['differenceReason', 'Alasan']]} />
+            <Table rows={rows} foot={data.totals} cols={[['cashierName', 'Kasir'], ['closedAt', 'Ditutup', dt], ['opening', 'Awal', rp], ['cashSales', 'Penjualan tunai', rp], ['cashRefunds', 'Refund', rp], ['cashExpenses', 'Pengeluaran', rp], ['cashPayroll', 'Upah dari laci', rp], ['expected', 'Seharusnya', rp], ['counted', 'Dihitung', rp], ['difference', 'Selisih', rp], ['differenceReason', 'Alasan']]} />
             {Number(data.openShifts) > 0 && <p className="mt-2 text-sm text-amber-800">{String(data.openShifts)} shift masih terbuka (belum masuk laporan ini).</p>}
           </>}
         </div>

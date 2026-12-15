@@ -49,6 +49,9 @@ export const PERMISSIONS = [
   'inventory.approve',
   'expense.create',
   'expense.approve',
+  'hr.view',
+  'hr.manage',
+  'payroll.pay',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 

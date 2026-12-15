@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, Injectable, Module, Param, ParseUUIDPi
 import { Type } from 'class-transformer';
 import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
 import { PoolClient } from 'pg';
-import { cashTotals } from '../../common/cash';
+import { assertDrawerCash } from '../../common/cash';
 import { AuditService } from '../../common/audit.service';
 import { isValidDate } from '../../common/dates';
 import { badRequest, conflict, notFound } from '../../common/errors';
@@ -47,14 +47,6 @@ export class ExpensesService {
     return r;
   }
 
-  /** Kunci shift, lalu pastikan pengeluaran laci tidak membuat saldo kas sistem negatif. */
-  private async assertDrawerCash(c: PoolClient, sessionId: string, amount: number) {
-    const s = (await c.query<{ status: string }>('SELECT status FROM cash_sessions WHERE id=$1 FOR UPDATE', [sessionId])).rows[0];
-    if (!s || s.status !== 'OPEN') throw conflict('SHIFT_CLOSED', 'Shift terkait sudah ditutup; pengeluaran laci tidak bisa diubah lagi');
-    const { expected } = await cashTotals(c, sessionId);
-    if (expected - amount < 0) throw conflict('INSUFFICIENT_CASH', `Kas laci tidak cukup (saldo sistem ${expected}, pengeluaran ${amount})`);
-  }
-
   async create(a: Actor, dto: CreateExpenseDto) {
     await this.db.tx(async (c) => {
       const prev = (await c.query('SELECT 1 FROM expenses WHERE id=$1 AND store_id=$2', [dto.id, a.storeId])).rows[0];
@@ -77,7 +69,7 @@ export class ExpensesService {
         date = dto.date;
       }
       const needsApproval = store.lim !== null && dto.amount > store.lim && !hasPerm(a, 'expense.approve');
-      if (dto.source === 'CASH_DRAWER' && !needsApproval) await this.assertDrawerCash(c, sessionId!, dto.amount);
+      if (dto.source === 'CASH_DRAWER' && !needsApproval) await assertDrawerCash(c, sessionId!, dto.amount);
       const status = needsApproval ? 'PENDING_APPROVAL' : 'APPROVED';
       await c.query(
         `INSERT INTO expenses(id, store_id, expense_date, category_id, description, amount, source, cash_session_id, receipt_ref, status, created_by, approved_by, approved_at)
@@ -100,7 +92,7 @@ export class ExpensesService {
       const e = await this.lock(c, a, id);
       if (e.status === 'APPROVED') return;
       if (e.status !== 'PENDING_APPROVAL') throw conflict('NOT_PENDING', 'Hanya pengeluaran yang menunggu persetujuan yang bisa disetujui');
-      if (e.source === 'CASH_DRAWER') await this.assertDrawerCash(c, e.cash_session_id!, e.amount);
+      if (e.source === 'CASH_DRAWER') await assertDrawerCash(c, e.cash_session_id!, e.amount);
       await c.query(`UPDATE expenses SET status='APPROVED', approved_by=$2, approved_at=now() WHERE id=$1`, [id, a.id]);
       await this.audit.log(a, a.storeId, 'expense.approved', 'expense', id, { amount: e.amount }, c);
     });

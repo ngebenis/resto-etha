@@ -13,6 +13,7 @@ import { Login } from './screens/Login';
 import { OrderScreen } from './screens/OrderScreen';
 import { ExpensesModal } from './screens/Expenses';
 import { InventoryModal } from './screens/Inventory';
+import { PayrollModal } from './screens/Payroll';
 import { ReportsModal } from './screens/Reports';
 import { PrintersModal } from './screens/Printers';
 import { ShiftModal, useShift } from './screens/Shift';
@@ -27,6 +28,7 @@ export default function App() {
   const [invOpen, setInvOpen] = useState(false);
   const [expOpen, setExpOpen] = useState(false);
   const [repOpen, setRepOpen] = useState(false);
+  const [payOpen, setPayOpen] = useState(false);
   const pending = useSync((s) => s.pending + s.problems);
   const { shift, reload } = useShift();
   useEffect(() => { void boot(); startSyncLoop(); }, [boot]);
@@ -67,6 +69,7 @@ export default function App() {
         )}
         {can('inventory.view') && <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => setInvOpen(true)}>Stok</button>}
         {can('expense.create') && <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => setExpOpen(true)}>Pengeluaran</button>}
+        {can('hr.view') && <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => setPayOpen(true)}>Gaji</button>}
         {can('report.view') && <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => setRepOpen(true)}>Laporan</button>}
         {can('printer.manage') && <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => setPrintersOpen(true)}>Printer</button>}
         {can('order.refund') && <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => { setOrderId(null); setHistory(true); }}>Riwayat</button>}
@@ -77,6 +80,7 @@ export default function App() {
       </main>
       {shiftOpen && shift !== undefined && <ShiftModal shift={shift} onClose={() => setShiftOpen(false)} onChanged={reload} />}
       {expOpen && <ExpensesModal onClose={() => { setExpOpen(false); void reload(); }} />}
+      {payOpen && <PayrollModal onClose={() => { setPayOpen(false); void reload(); }} />}
       {repOpen && <ReportsModal onClose={() => setRepOpen(false)} />}
       {invOpen && <InventoryModal onClose={() => setInvOpen(false)} />}
       {printersOpen && <PrintersModal onClose={() => setPrintersOpen(false)} />}

@@ -118,6 +118,30 @@ export class ReportsService {
       excluded: other, note: 'Hanya pengeluaran berstatus APPROVED yang dihitung.' };
   }
 
+  /** Upah menurut TANGGAL KERJA (bukan tanggal bayar). Dibayar = item yang terhubung ke pembayaran PAID. Tidak ada lembur. */
+  async payroll(storeId: string, r: Range) {
+    const rows = (await this.db.query(
+      `WITH a AS (SELECT employee_id, count(*)::int days, sum(wage) wage, sum(weekend_bonus) weekend, sum(daily_bonus) bonus,
+                         sum(wage+weekend_bonus+daily_bonus) FILTER (WHERE payout_id IS NOT NULL) paid
+                    FROM attendance_days WHERE store_id=$1 AND status='ACTIVE' AND work_date BETWEEN $2::date AND $3::date GROUP BY employee_id),
+            x AS (SELECT employee_id, sum(amount) extra, count(*)::int items, sum(amount) FILTER (WHERE payout_id IS NOT NULL) paid
+                    FROM extra_job_bonuses WHERE store_id=$1 AND status='ACTIVE' AND work_date BETWEEN $2::date AND $3::date GROUP BY employee_id)
+       SELECT e.id AS "employeeId", e.full_name AS name, COALESCE(a.days,0) AS days, COALESCE(a.wage,0) AS wage, COALESCE(a.weekend,0) AS weekend, COALESCE(a.bonus,0) AS "dailyBonus",
+              COALESCE(x.extra,0) AS extra, COALESCE(x.items,0) AS "extraItems",
+              COALESCE(a.wage,0)+COALESCE(a.weekend,0)+COALESCE(a.bonus,0)+COALESCE(x.extra,0) AS total,
+              COALESCE(a.paid,0)+COALESCE(x.paid,0) AS paid,
+              COALESCE(a.wage,0)+COALESCE(a.weekend,0)+COALESCE(a.bonus,0)+COALESCE(x.extra,0)-COALESCE(a.paid,0)-COALESCE(x.paid,0) AS unpaid
+         FROM employees e LEFT JOIN a ON a.employee_id=e.id LEFT JOIN x ON x.employee_id=e.id
+        WHERE e.store_id=$1 AND (a.days IS NOT NULL OR x.items IS NOT NULL) ORDER BY e.full_name`, [storeId, r.from, r.to])).rows as Record<string, number>[];
+    const sum = (k: string) => rows.reduce((s, x) => s + Number(x[k]), 0);
+    const out = (await this.db.query<{ drawer: number; other: number; n: number }>(
+      `SELECT COALESCE(sum(amount) FILTER (WHERE source='CASH_DRAWER'),0) AS drawer, COALESCE(sum(amount) FILTER (WHERE source='OTHER'),0) AS other, count(*)::int n
+         FROM payroll_payouts WHERE store_id=$1 AND status='PAID' AND paid_date BETWEEN $2::date AND $3::date`, [storeId, r.from, r.to])).rows[0];
+    return { range: r, rows, totals: { days: sum('days'), wage: sum('wage'), weekend: sum('weekend'), dailyBonus: sum('dailyBonus'), extra: sum('extra'), total: sum('total'), paid: sum('paid'), unpaid: sum('unpaid') },
+      payoutsByPaidDate: { count: out.n, fromDrawer: out.drawer, fromOther: out.other },
+      note: 'Menurut tanggal kerja. Pembayaran (kas keluar) menurut tanggal bayar tercantum terpisah. Tidak ada uang lembur.' };
+  }
+
   async shifts(storeId: string, r: Range) {
     const rows = (await this.db.query(
       `WITH s AS (SELECT timezone AS tz FROM stores WHERE id=$1)
@@ -125,6 +149,7 @@ export class ReportsService {
               COALESCE((SELECT sum(amount) FROM payments WHERE cash_session_id=cs.id AND method='CASH' AND status='VERIFIED'),0) AS "cashSales",
               COALESCE((SELECT sum(amount) FROM refunds WHERE cash_session_id=cs.id AND method='CASH'),0) AS "cashRefunds",
               COALESCE((SELECT sum(amount) FROM expenses WHERE cash_session_id=cs.id AND source='CASH_DRAWER' AND status='APPROVED'),0) AS "cashExpenses",
+              COALESCE((SELECT sum(amount) FROM payroll_payouts WHERE cash_session_id=cs.id AND source='CASH_DRAWER' AND status='PAID'),0) AS "cashPayroll",
               cs.expected_cash AS expected, cs.counted_cash AS counted, cs.difference, cs.difference_reason AS "differenceReason"
          FROM cash_sessions cs CROSS JOIN s JOIN users u ON u.id=cs.opened_by
         WHERE cs.store_id=$1 AND cs.status='CLOSED' AND (cs.closed_at AT TIME ZONE s.tz)::date BETWEEN $2::date AND $3::date ORDER BY cs.closed_at`, [storeId, r.from, r.to])).rows as { difference: number; expected: number; counted: number }[];
@@ -198,6 +223,8 @@ export class ReportsController {
   async voids(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.svc.voids(a.storeId, await this.r(a, f, t)); }
   @Get('expenses') @RequirePermissions('report.view')
   async expenses(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.svc.expenses(a.storeId, await this.r(a, f, t)); }
+  @Get('payroll') @RequirePermissions('hr.view')
+  async payroll(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.svc.payroll(a.storeId, await this.r(a, f, t)); }
   @Get('shifts') @RequirePermissions('report.view')
   async shifts(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.svc.shifts(a.storeId, await this.r(a, f, t)); }
   @Get('purchasing') @RequirePermissions('report.view')

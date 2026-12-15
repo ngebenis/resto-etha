@@ -22,6 +22,9 @@ Layar KDS menampilkan tiket urut masuk. Ubah status item: Baru → Disiapkan →
 - Penerimaan barang/opname/waste: menu `Stok`. ⚑ Pemakaian stok otomatis dari penjualan belum ada.
 - Karyawan keluar / perangkat hilang: lihat `docs/security.md` (nonaktifkan pengguna / cabut perangkat; saat ini via API).
 
+## Gaji harian (manager)
+Tombol **Gaji**: tiap hari catat siapa yang hadir (tab Absensi; bonus akhir pekan otomatis di Sabtu/Minggu). Bonus harian/bonus pekerjaan ekstra dicatat dengan catatan. Saat membayar: tab *Bayar upah* → pilih sumber (laci shift Anda atau sumber lain) → **Bayar**. Tidak ada uang lembur. ⚑ Nominal upah/bonus per orang diisi oleh manager sesuai kebijakan owner.
+
 ## Gangguan dan pemulihan
 | Gejala | Tindakan |
 |---|---|

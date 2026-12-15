@@ -1,12 +1,22 @@
 import { Queryable } from '../db/db.service';
+import { conflict } from './errors';
 
-/** Saldo kas sistem sebuah shift = saldo awal + tunai terverifikasi − refund tunai − pengeluaran laci yang disetujui. QRIS tidak masuk laci. */
+/** Saldo kas sistem sebuah shift = saldo awal + tunai terverifikasi − refund tunai − pengeluaran laci yang disetujui − upah harian yang dibayar dari laci. QRIS tidak masuk laci. */
 export async function cashTotals(q: Queryable, sessionId: string) {
-  const r = (await q.query<{ opening: number; sales: number; refunds: number; expenses: number }>(
+  const r = (await q.query<{ opening: number; sales: number; refunds: number; expenses: number; payroll: number }>(
     `SELECT s.opening_cash AS opening,
             COALESCE((SELECT SUM(amount) FROM payments WHERE cash_session_id=s.id AND method='CASH' AND status='VERIFIED'),0)::numeric AS sales,
             COALESCE((SELECT SUM(amount) FROM refunds WHERE cash_session_id=s.id AND method='CASH'),0)::numeric AS refunds,
-            COALESCE((SELECT SUM(amount) FROM expenses WHERE cash_session_id=s.id AND source='CASH_DRAWER' AND status='APPROVED'),0)::numeric AS expenses
+            COALESCE((SELECT SUM(amount) FROM expenses WHERE cash_session_id=s.id AND source='CASH_DRAWER' AND status='APPROVED'),0)::numeric AS expenses,
+            COALESCE((SELECT SUM(amount) FROM payroll_payouts WHERE cash_session_id=s.id AND source='CASH_DRAWER' AND status='PAID'),0)::numeric AS payroll
        FROM cash_sessions s WHERE s.id=$1`, [sessionId])).rows[0];
-  return { opening: r.opening, cashSales: r.sales, cashRefunds: r.refunds, cashExpenses: r.expenses, expected: r.opening + r.sales - r.refunds - r.expenses };
+  return { opening: r.opening, cashSales: r.sales, cashRefunds: r.refunds, cashExpenses: r.expenses, cashPayroll: r.payroll, expected: r.opening + r.sales - r.refunds - r.expenses - r.payroll };
+}
+
+/** Kunci shift, lalu pastikan pengeluaran uang laci (pengeluaran/upah) tidak membuat saldo kas sistem negatif. */
+export async function assertDrawerCash(c: Queryable, sessionId: string, amount: number) {
+  const s = (await c.query<{ status: string }>('SELECT status FROM cash_sessions WHERE id=$1 FOR UPDATE', [sessionId])).rows[0];
+  if (!s || s.status !== 'OPEN') throw conflict('SHIFT_CLOSED', 'Shift terkait sudah ditutup; transaksi laci tidak bisa diubah lagi');
+  const { expected } = await cashTotals(c, sessionId);
+  if (expected - amount < 0) throw conflict('INSUFFICIENT_CASH', `Kas laci tidak cukup (saldo sistem ${expected}, dibutuhkan ${amount})`);
 }

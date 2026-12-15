@@ -18,7 +18,7 @@ const ROLE_DEFS: Record<string, { name: string; perms: Permission[] }> = {
   },
   KITCHEN: { name: 'Kitchen', perms: ['kitchen.view', 'kitchen.update', 'menu.view', 'table.view'] },
   INVENTORY: { name: 'Inventory', perms: ['menu.view', 'inventory.view', 'inventory.manage', 'inventory.waste'] },
-  HR_ADMIN: { name: 'HR/Admin', perms: ['user.manage'] },
+  HR_ADMIN: { name: 'HR/Admin', perms: ['user.manage', 'hr.view', 'hr.manage'] },
 };
 
 export const STORE_CODE = 'resto-etha';
