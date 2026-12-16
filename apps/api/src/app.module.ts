@@ -21,10 +21,11 @@ import { RefundsModule } from './modules/refunds/refunds.module';
 import { SyncModule } from './modules/sync/sync.module';
 import { CashflowModule } from './modules/cashflow/cashflow.module';
 import { NonCashModule } from './modules/expenses/non-cash.module';
+import { ConsignmentModule } from './modules/consignment/consignment.module';
 import { TablesModule } from './modules/tables/tables.module';
 
 @Module({
-  imports: [CoreModule, AuthModule, HealthModule, TablesModule, MenuModule, OrdersModule, KitchenModule, PaymentsModule, RefundsModule, SyncModule, PrintingModule, InventoryModule, RecipesModule, PurchasingModule, ExpensesModule, ReportsModule, AdminModule, PayrollModule, CashflowModule, NonCashModule],
+  imports: [CoreModule, AuthModule, HealthModule, TablesModule, MenuModule, OrdersModule, KitchenModule, PaymentsModule, RefundsModule, SyncModule, PrintingModule, InventoryModule, RecipesModule, PurchasingModule, ExpensesModule, ReportsModule, AdminModule, PayrollModule, CashflowModule, NonCashModule, ConsignmentModule],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_INTERCEPTOR, useClass: EnvelopeInterceptor },

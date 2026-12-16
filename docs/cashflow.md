@@ -32,6 +32,15 @@ Anda memasukkan **tanggal dan saldo akhir menurut mutasi bank**. Server menghitu
 - **Rekening** (`/reports/bank`, butuh `report.view` dan `bank.view`): per rekening saldo awal periode, QRIS masuk, masuk lain, tarik ATM, biaya, keluar lain, saldo akhir (buku), dan cek bank terakhir. Ada pembanding **QRIS POS vs QRIS masuk rekening** (wajar berbeda 1–2 hari karena settlement tertunda) dan **ATM keluar rekening vs masuk laci**.
 - **Shift** kini memiliki kolom Cash-in.
 
+## Titipan (krupuk, dll.) — `consignment_vendors`, `consignment_entries`
+Penjual lain menitipkan dagangan; pelanggan membayarnya lewat **QRIS restoran**, lalu owner membayar penjualnya **tunai dari laci**. Uang ini **bukan penjualan, bukan pajak/service, bukan biaya**.
+- Catatan `QRIS_RECEIVED`: QRIS yang masuk atas nama penitip. Wajib isi bukti (no. referensi/jam di aplikasi merchant): kasir memverifikasi dulu, bukan dari pengakuan pelanggan. Menambah saldo utang ke penitip; tidak menyentuh kas laci.
+- Catatan `CASH_PAID`: tunai dibayarkan ke penitip dari laci. Butuh shift terbuka, tidak boleh melebihi saldo penitip (`PAYOUT_EXCEEDS_BALANCE`) maupun kas laci (`INSUFFICIENT_CASH`). Mengurangi kas seharusnya saat tutup shift; tampil sebagai "Bayar titipan" di tutup shift, laporan Shift dan Arus kas laci.
+- Saldo penitip = QRIS diterima − tunai dibayar. Void (izin `consignment.manage`, wajib alasan): QRIS tidak bisa dibatalkan bila saldo jadi negatif; tunai hanya selama shift terkait masih terbuka.
+- Laporan **Titipan** (`/reports/consignment`, PDF/Excel) dan baris pembanding "QRIS titipan" di laporan Rekening: uang QRIS masuk rekening mencakup titipan, jadi selisih = POS + titipan − rekening.
+- Izin: `consignment.record` (Supervisor, Kasir, Manager, Owner) mencatat; `consignment.manage` (Manager, Owner) menambah/menonaktifkan penitip dan void. POS: tombol **Titipan**; admin: tab **Titipan**.
+- Belum: penitip dibayar lewat transfer/bank (saat ini hanya tunai dari laci), dan setoran tunai penitip tanpa QRIS.
+
 ## Izin bawaan
 Owner dan Manager: semuanya. Supervisor: `cash.movement` dan `bank.view`. Kasir: tidak ada (kasir hanya melihat total uang masuk di ringkasan tutup shift). Ubah lewat tab Role & izin.
 

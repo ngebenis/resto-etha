@@ -8,7 +8,7 @@ interface Rep { range?: { from: string; to: string }; rows?: Row[]; totals?: Row
 
 const TABS = [
   ['dashboard', 'Ringkasan'], ['sales', 'Penjualan'], ['products', 'Produk'], ['payments', 'Pembayaran'], ['cashiers', 'Kasir'],
-  ['voids', 'Batal & refund'], ['expenses', 'Pengeluaran'], ['payroll', 'Gaji'], ['shifts', 'Shift'], ['cashflow', 'Arus kas laci'], ['bank', 'Rekening'], ['purchasing', 'Pembelian'], ['inventory', 'Stok'],
+  ['voids', 'Batal & refund'], ['expenses', 'Pengeluaran'], ['payroll', 'Gaji'], ['shifts', 'Shift'], ['cashflow', 'Arus kas laci'], ['bank', 'Rekening'], ['consignment', 'Titipan'], ['purchasing', 'Pembelian'], ['inventory', 'Stok'],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -128,8 +128,14 @@ export function Reports() {
           </>}
           {tab === 'cashflow' && <CashFlow d={data} />}
           {tab === 'bank' && <BankReport d={data} />}
+          {tab === 'consignment' && <>
+            <Table rows={rows} foot={data.totals} cols={[['vendor', 'Penitip'], ['opening', 'Saldo awal', rp], ['received', 'QRIS diterima', rp], ['paid', 'Tunai dibayar', rp], ['closing', 'Saldo akhir (utang)', rp]]} />
+            <h3 className="mb-1 mt-4 font-semibold">Rincian catatan</h3>
+            <Table rows={(data.entries ?? []) as Row[]} cols={[['date', 'Tanggal'], ['vendor', 'Penitip'], ['kind', 'Jenis', (v) => (v === 'QRIS_RECEIVED' ? 'QRIS diterima' : 'Tunai dibayar')], ['amount', 'Nilai', rp], ['reference', 'Bukti QRIS'], ['note', 'Catatan'], ['recordedBy', 'Pencatat']]} />
+            <p className="mt-2 text-xs text-slate-500">{data.note}</p>
+          </>}
           {tab === 'shifts' && <>
-            <Table rows={rows} foot={data.totals} cols={[['cashierName', 'Kasir'], ['closedAt', 'Ditutup', dt], ['opening', 'Awal', rp], ['cashSales', 'Penjualan tunai', rp], ['cashIn', 'Cash-in', rp], ['cashRefunds', 'Refund', rp], ['cashExpenses', 'Pengeluaran', rp], ['cashPayroll', 'Upah dari laci', rp], ['expected', 'Seharusnya', rp], ['counted', 'Dihitung', rp], ['difference', 'Selisih', rp], ['differenceReason', 'Alasan']]} />
+            <Table rows={rows} foot={data.totals} cols={[['cashierName', 'Kasir'], ['closedAt', 'Ditutup', dt], ['opening', 'Awal', rp], ['cashSales', 'Penjualan tunai', rp], ['cashIn', 'Cash-in', rp], ['cashRefunds', 'Refund', rp], ['cashExpenses', 'Pengeluaran', rp], ['cashPayroll', 'Upah dari laci', rp], ['cashConsignment', 'Bayar titipan', rp], ['expected', 'Seharusnya', rp], ['counted', 'Dihitung', rp], ['difference', 'Selisih', rp], ['differenceReason', 'Alasan']]} />
             {Number(data.openShifts) > 0 && <p className="mt-2 text-sm text-amber-800">{String(data.openShifts)} shift masih terbuka (belum masuk laporan ini).</p>}
           </>}
         </div>

@@ -12,6 +12,7 @@ import { Reports } from './pages/Reports';
 import { Roles } from './pages/Roles';
 import { Tables } from './pages/Tables';
 import { Bank } from './pages/Bank';
+import { Consignment } from './pages/Consignment';
 import { Users } from './pages/Users';
 import './index.css';
 
@@ -38,6 +39,7 @@ const TABS = [
   ['tables', 'Meja', 'table.view', Tables],
   ['printers', 'Printer', 'printer.manage', Printers],
   ['bank', 'Kas & Bank', 'bank.view', Bank],
+  ['consignment', 'Titipan', 'consignment.record', Consignment],
   ['audit', 'Audit log', 'audit.view', Audit],
   ['reports', 'Laporan', 'report.view', Reports],
 ] as const;

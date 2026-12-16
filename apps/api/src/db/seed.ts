@@ -10,11 +10,11 @@ const ROLE_DEFS: Record<string, { name: string; perms: Permission[] }> = {
   SUPERVISOR: {
     name: 'Supervisor',
     perms: ['table.view', 'menu.view', 'order.create', 'order.update', 'order.cancel_item', 'order.discount', 'order.move_table', 'order.split_merge', 'order.refund',
-      'kitchen.view', 'payment.cash', 'payment.qris.verify', 'cash_session.manage', 'report.view', 'print.reprint', 'inventory.view', 'inventory.waste', 'inventory.approve', 'expense.create', 'expense.approve', 'cash.movement', 'bank.view'],
+      'kitchen.view', 'payment.cash', 'payment.qris.verify', 'cash_session.manage', 'report.view', 'print.reprint', 'inventory.view', 'inventory.waste', 'inventory.approve', 'expense.create', 'expense.approve', 'cash.movement', 'bank.view', 'consignment.record'],
   },
   CASHIER: {
     name: 'Cashier',
-    perms: ['table.view', 'menu.view', 'order.create', 'order.update', 'order.move_table', 'order.split_merge', 'kitchen.view', 'payment.cash', 'payment.qris.verify', 'cash_session.manage', 'print.reprint', 'expense.create'],
+    perms: ['table.view', 'menu.view', 'order.create', 'order.update', 'order.move_table', 'order.split_merge', 'kitchen.view', 'payment.cash', 'payment.qris.verify', 'cash_session.manage', 'print.reprint', 'expense.create', 'consignment.record'],
   },
   KITCHEN: { name: 'Kitchen', perms: ['kitchen.view', 'kitchen.update', 'menu.view', 'table.view'] },
   INVENTORY: { name: 'Inventory', perms: ['menu.view', 'inventory.view', 'inventory.manage', 'inventory.waste'] },

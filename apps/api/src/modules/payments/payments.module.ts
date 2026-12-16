@@ -54,7 +54,7 @@ export class PaymentsService {
     if (!s) return null;
     const t = await cashTotals(this.db, s.id);
     return { ...s, cashSales: t.cashSales, cashRefunds: t.cashRefunds, cashExpenses: t.cashExpenses,
-      cashPayroll: t.cashPayroll, cashIn: t.cashIn, expectedCash: t.expected };
+      cashPayroll: t.cashPayroll, cashIn: t.cashIn, cashConsignment: t.cashConsignment, expectedCash: t.expected };
   }
 
   async openSession(a: Actor, dto: OpenSessionDto) {

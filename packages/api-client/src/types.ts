@@ -149,6 +149,8 @@ export interface CashSession {
   cashPayroll: number;
   /** Uang masuk laci (tarik ATM, modal, dll) yang dicatat manager. */
   cashIn: number;
+  /** Tunai dari laci yang dibayarkan ke penitip (mis. penjual krupuk). */
+  cashConsignment: number;
   expectedCash: number;
 }
 export interface KitchenTicketItem {
