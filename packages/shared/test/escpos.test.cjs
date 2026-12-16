@@ -61,3 +61,17 @@ test('tidak bergantung pada Buffer (modul ini juga berjalan di browser/WebView t
     assert.deepEqual([...noBuf], [...withBuf]);
   } finally { globalThis.Buffer = real; }
 });
+
+test('jumlah kolom per printer menimpa nilai otomatis; di luar batas diabaikan', () => {
+  const { effectiveCols, renderTestPage } = require('../dist/cjs/index.js');
+  assert.equal(effectiveCols(80, null), 48);
+  assert.equal(effectiveCols(80, 31), 31);
+  assert.equal(effectiveCols(58, 42), 42);
+  assert.equal(effectiveCols(80, 5), 48);
+  assert.equal(effectiveCols(80, 200), 48);
+  assert.equal(new EscPos(80, 31).cols, 31);
+  const txt = renderTestPage('X', 80, 't', 31).plainText().split('\n');
+  assert.ok(txt.some((l) => l === '1234567890'.repeat(4).slice(0, 31))); // penggaris tepat 31 karakter
+  const struk = renderReceipt({ ...base, payment: { method: 'CASH', tendered: 100000, change: 5000 } }, 80, 31).plainText().split('\n');
+  assert.ok(struk.every((l) => l.length <= 31), 'tidak ada baris struk melebihi 31 kolom');
+});

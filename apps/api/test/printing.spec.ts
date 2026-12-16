@@ -295,3 +295,43 @@ describe('printer Bluetooth (terpasang di tablet kasir)', () => {
     expect((await pool.query(`SELECT count(*)::int n FROM audit_logs WHERE action='print.receipt_reprinted'`)).rows[0].n).toBe(1);
   });
 });
+
+describe('jumlah kolom per printer', () => {
+  it('default otomatis; bisa diatur manual (validasi batas), dipakai struk & halaman tes; null mengembalikan otomatis', async () => {
+    const fp = await new FakePrinter().start();
+    try {
+      const p = (await addPrinter({ name: 'Kasir', role: 'RECEIPT', port: fp.port })).body.data;
+      expect(p).toMatchObject({ columns: null, effectiveColumns: 48 });
+      expect((await manager.patch(`/printers/${p.id}`, { columns: 10 })).status).toBe(400);
+      expect((await manager.patch(`/printers/${p.id}`, { columns: 100 })).status).toBe(400);
+      expect((await kasir.patch(`/printers/${p.id}`, { columns: 31 })).status).toBe(403);
+      const upd = await manager.patch(`/printers/${p.id}`, { columns: 31 });
+      expect(upd.body.data).toMatchObject({ columns: 31, effectiveColumns: 31 });
+      expect((await pool.query(`SELECT count(*)::int n FROM audit_logs WHERE action='printer.updated' AND metadata->>'columns'='31'`)).rows[0].n).toBe(1);
+
+      // halaman tes memakai 31 kolom
+      await manager.post(`/printers/${p.id}/test`);
+      await waitFor(async () => fp.text().includes('TES CETAK'));
+      expect(fp.text()).toContain('1234567890'.repeat(4).slice(0, 31));
+      expect(fp.text()).not.toContain('1234567890'.repeat(4).slice(0, 32));
+
+      // struk: tidak ada baris yang melebihi 31 kolom
+      const { orderId, total } = await orderReadyToPay();
+      await payCash(orderId, total);
+      const job = await waitFor(async () => { const j = (await jobsFor(orderId)).find((x) => x.kind === 'RECEIPT'); return j?.status === 'SENT' ? j : false; });
+      const preview = (await pool.query<{ preview: string }>('SELECT preview FROM print_jobs WHERE id=$1', [job.id])).rows[0].preview;
+      expect(preview.split('\n').every((l) => l.length <= 31)).toBe(true);
+
+      // kembali otomatis
+      expect((await manager.patch(`/printers/${p.id}`, { columns: null })).body.data).toMatchObject({ columns: null, effectiveColumns: 48 });
+      // patch lain tidak menghapus pengaturan kolom
+      await manager.patch(`/printers/${p.id}`, { columns: 40 });
+      expect((await manager.patch(`/printers/${p.id}`, { name: 'Kasir 2' })).body.data.columns).toBe(40);
+    } finally { await fp.stop(); }
+  });
+
+  it('printer Bluetooth juga bisa diatur kolomnya', async () => {
+    const r = await manager.post('/printers', { name: 'BT', role: 'RECEIPT', transport: 'BLUETOOTH', columns: 31 });
+    expect(r.body.data).toMatchObject({ columns: 31, effectiveColumns: 31 });
+  });
+});

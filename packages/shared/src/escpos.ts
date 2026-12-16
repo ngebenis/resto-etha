@@ -4,6 +4,10 @@ import { formatRupiah } from './money';
 export type PaperWidth = 58 | 80;
 /** Jumlah karakter per baris dengan font A standar. Printer tertentu bisa berbeda; uji dengan model aktual. */
 export const PAPER_COLS: Record<PaperWidth, number> = { 58: 32, 80: 48 };
+/** Batas jumlah kolom yang boleh diatur per printer (menimpa nilai otomatis dari lebar kertas). */
+export const MIN_COLS = 20;
+export const MAX_COLS = 64;
+export const effectiveCols = (width: PaperWidth, cols?: number | null): number => (cols && cols >= MIN_COLS && cols <= MAX_COLS ? Math.floor(cols) : PAPER_COLS[width]);
 
 /** Printer thermal umumnya hanya aman untuk ASCII (code page default). Diakritik dibuang, karakter lain jadi '?'. */
 export function toPrintable(s: string): string {
@@ -31,7 +35,7 @@ export class EscPos {
   private bytes: number[] = [];
   private lines: string[] = [];
   readonly cols: number;
-  constructor(readonly width: PaperWidth) { this.cols = PAPER_COLS[width]; this.raw(0x1b, 0x40); } // ESC @ : reset printer
+  constructor(readonly width: PaperWidth, cols?: number | null) { this.cols = effectiveCols(width, cols); this.raw(0x1b, 0x40); } // ESC @ : reset printer
 
   private raw(...b: number[]) { this.bytes.push(...b); return this; }
   align(a: 'left' | 'center' | 'right') { return this.raw(0x1b, 0x61, a === 'left' ? 0 : a === 'center' ? 1 : 2); }
@@ -87,8 +91,8 @@ export interface ReceiptData {
   copyNo?: number;
 }
 
-export function renderReceipt(d: ReceiptData, width: PaperWidth): EscPos {
-  const p = new EscPos(width);
+export function renderReceipt(d: ReceiptData, width: PaperWidth, cols?: number | null): EscPos {
+  const p = new EscPos(width, cols);
   p.text(d.storeName, { align: 'center', bold: true, size: 2 });
   if (d.copyNo) p.text(`*** SALINAN #${d.copyNo} - BUKAN STRUK ASLI ***`, { align: 'center', bold: true });
   p.hr();
@@ -125,8 +129,8 @@ export interface KitchenTicketData {
   items: { name: string; quantity: number; note?: string | null; modifiers?: string[] }[];
 }
 
-export function renderKitchenTicket(d: KitchenTicketData, width: PaperWidth): EscPos {
-  const p = new EscPos(width);
+export function renderKitchenTicket(d: KitchenTicketData, width: PaperWidth, cols?: number | null): EscPos {
+  const p = new EscPos(width, cols);
   p.text(d.stationName, { align: 'center', bold: true });
   p.text(d.tableLabel, { align: 'center', bold: true, size: 2 });
   p.text(d.batchNo > 1 ? `TAMBAHAN #${d.batchNo}` : 'PESANAN BARU', { align: 'center', bold: true });
@@ -140,11 +144,18 @@ export function renderKitchenTicket(d: KitchenTicketData, width: PaperWidth): Es
   return p.cut();
 }
 
-export function renderTestPage(printerName: string, width: PaperWidth, when: string): EscPos {
-  const p = new EscPos(width);
+/**
+ * Halaman tes + penggaris kalibrasi. Penggaris berisi tepat `kolom` karakter: bila printer memecahnya jadi dua baris,
+ * kolom terlalu besar; bila baris berakhir jauh sebelum tepi kertas, kolom bisa diperbesar.
+ */
+export function renderTestPage(printerName: string, width: PaperWidth, when: string, cols?: number | null): EscPos {
+  const p = new EscPos(width, cols);
+  const n = p.cols;
   p.text('TES CETAK', { align: 'center', bold: true, size: 2 }).text(printerName, { align: 'center' });
-  p.text(`Kertas ${width} mm / ${PAPER_COLS[width]} kolom`, { align: 'center' }).text(when, { align: 'center' }).hr();
-  p.text('0123456789'.repeat(5).slice(0, PAPER_COLS[width])).text('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef'.slice(0, PAPER_COLS[width]));
+  p.text(`Kertas ${width} mm / ${n} kolom${cols ? ' (diatur manual)' : ' (otomatis)'}`, { align: 'center' }).text(when, { align: 'center' }).hr();
+  p.text('1234567890'.repeat(Math.ceil(n / 10)).slice(0, n)); // penggaris: harus tepat satu baris
+  p.text(`<${'-'.repeat(Math.max(0, n - 2))}>`);            // tanda tepi kiri dan kanan
+  p.text('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'.repeat(2).slice(0, n));
   p.row('Kiri', 'Rp12.345').hr();
   return p.cut();
 }

@@ -49,10 +49,16 @@ const until = async (fn, ms = 20000) => { const t = Date.now(); for (;;) { const
     await page.getByText(/Bluetooth · tablet/).waitFor();
     log('manager mencari printer terpasang, mendaftarkannya; muncul di daftar sebagai "Bluetooth · tablet …"');
 
+    await page.getByRole('button', { name: 'Kolom', exact: true }).click();
+    await page.getByLabel('Jumlah kolom').fill('31');
+    await page.getByRole('button', { name: 'Simpan', exact: true }).click();
+    await page.getByText(/31 kolom \(manual\)/).waitFor();
+    log('jumlah kolom printer diatur manual 31 (dari POS) dan tampil di daftar');
     await page.getByRole('button', { name: 'Tes langsung' }).click();
     await until(() => page.evaluate(() => window.__btPrints.length === 1));
     const direct = await page.evaluate(() => window.__btPrints[0]);
     assert.equal(direct.address, 'AA:BB:CC:DD:EE:FF');
+    assert.ok(direct.text.includes('1234567890'.repeat(4).slice(0, 31)) && !direct.text.includes('1234567890'.repeat(4).slice(0, 32)), 'penggaris tes harus tepat 31 karakter');
     await page.screenshot({ path: `${shots}/bt-02-terdaftar.png` });
     log('tes langsung mengirim byte ESC/POS ke alamat printer yang dipilih');
 

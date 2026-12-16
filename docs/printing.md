@@ -3,7 +3,7 @@
 ## Arsitektur
 - **Printer LAN/Wi-Fi ESC/POS** (protokol RAW, biasanya TCP 9100) dipanggil oleh **server API**, bukan tablet.
   Alasan: satu antrean, satu pencatat status, tidak bergantung pada tablet yang kebetulan online.
-- Byte ESC/POS dibuat di `packages/shared/src/escpos.ts` (murni, teruji): struk pelanggan, tiket dapur, halaman tes. 58 mm = 32 kolom, 80 mm = 48 kolom. Teks dipaksa ASCII (diakritik dibuang, karakter lain `?`) agar aman di code page bawaan printer.
+- Byte ESC/POS dibuat di `packages/shared/src/escpos.ts` (murni, teruji): struk pelanggan, tiket dapur, halaman tes. 58 mm = 32 kolom, 80 mm = 48 kolom (otomatis; bisa ditimpa per printer, lihat "Jumlah kolom"). Teks dipaksa ASCII (diakritik dibuang, karakter lain `?`) agar aman di code page bawaan printer.
 - Tabel `printers` (host/port/lebar kertas/fungsi RECEIPT atau KITCHEN + stasiun) dan `print_jobs` (byte snapshot, status, percobaan, galat) — migrasi `0004_printing`.
 - Pekerjaan dibuat **setelah transaksi bisnis commit** (lewat event `kitchen.ticket.created` dan `payment.verified`). Kegagalan cetak tidak bisa membatalkan atau menghilangkan pembayaran.
 - Indeks unik mencegah event ganda mencetak dua kali (`ticket_id+printer_id`, `payment_id+printer_id` untuk cetak otomatis).
@@ -50,3 +50,10 @@ Hanya untuk **struk kasir** (bukan tiket dapur; dapur memakai KDS + printer LAN 
 - Izin Android: `BLUETOOTH_CONNECT` (Android 12+), diminta saat dipakai pertama; tidak memakai lokasi.
 
 **Yang diuji:** API (antrean, kepemilikan perangkat, backoff, sewa, constraint DB), logika agen (unit test), e2e UI dengan plugin **ditiru** (`scripts/e2e-bluetooth.cjs`), kompilasi plugin Java dan izin pada APK. **Belum diuji dengan printer Bluetooth asli**: pairing, izin runtime, jangkauan, kecepatan kirim (jeda antar-chunk 20 ms mungkin perlu disetel), pemotong kertas, dan code page.
+
+## Jumlah kolom per printer (migrasi `0012_printer_columns`)
+Printer 80 mm tidak selalu mencetak 48 karakter per baris; ada model dengan kepala cetak 384 dot (sekitar 32 kolom pada font standar). Kolom `printers.columns` (20–64, kosong = otomatis dari lebar kertas) menimpa nilai otomatis untuk **struk, tiket dapur, dan halaman tes**.
+- Atur dari POS (**Printer > Kolom**) atau admin (**Ubah**), izin `printer.manage`, diaudit (`printer.updated`). Tombol **Otomatis** / kosongkan = kembali ke nilai bawaan.
+- **Kalibrasi:** cetak tes (atau *Tes langsung* untuk Bluetooth). Halaman tes memuat penggaris `1234567890...` selebar kolom yang sedang dipakai. Penggaris pecah jadi dua baris -> kolom terlalu besar, kecilkan. Penggaris berhenti jauh sebelum tepi kertas -> besarkan. Lalu cetak ulang sampai satu baris penuh pas.
+- Kolom hanya mengatur pemotongan teks; ukuran font printer tidak diubah.
+- Pekerjaan yang sudah antre memakai byte lama (snapshot saat dibuat); pengaturan baru berlaku untuk pekerjaan berikutnya.

@@ -5,7 +5,7 @@ import { bt, btSupported, getLocalBt, setLocalBt, type LocalBtPrinter } from '..
 import { useApp } from '../lib/store';
 import { Modal } from '../lib/ui';
 
-export interface Printer { id: string; name: string; role: 'RECEIPT' | 'KITCHEN'; transport: 'LAN' | 'BLUETOOTH'; stationId: string | null; host: string | null; port: number; paperWidthMm: 58 | 80; isActive: boolean; ownerDeviceId: string | null; ownerDeviceName: string | null }
+export interface Printer { id: string; name: string; role: 'RECEIPT' | 'KITCHEN'; transport: 'LAN' | 'BLUETOOTH'; stationId: string | null; host: string | null; port: number; paperWidthMm: 58 | 80; columns: number | null; effectiveColumns: number; isActive: boolean; ownerDeviceId: string | null; ownerDeviceName: string | null }
 export interface PrintJob { id: string; kind: 'RECEIPT' | 'KITCHEN' | 'TEST'; status: 'PENDING' | 'PRINTING' | 'SENT' | 'FAILED'; attempts: number; lastError: string | null; isReprint: boolean; orderId: string | null; printerName: string; createdAt: string }
 
 export const JOB_STATUS: Record<PrintJob['status'], [string, string]> = {
@@ -23,6 +23,7 @@ export function PrintersModal({ onClose }: { onClose: () => void }) {
   const [jobs, setJobs] = useState<PrintJob[]>([]);
   const [form, setForm] = useState({ name: '', role: 'RECEIPT' as Printer['role'], stationId: '', host: '', port: '9100', paper: '80' });
   const [busy, setBusy] = useState(false);
+  const [colEdit, setColEdit] = useState<{ id: string; value: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -52,9 +53,19 @@ export function PrintersModal({ onClose }: { onClose: () => void }) {
           <div key={p.id} className={`flex flex-wrap items-center gap-2 rounded-xl border p-3 ${p.isActive ? 'border-slate-200' : 'border-slate-200 opacity-60'}`}>
             <div className="mr-auto">
               <div className="font-semibold">{p.name} <span className="text-sm font-normal text-slate-500">· {p.role === 'RECEIPT' ? 'Struk' : `Dapur (${stations.find((s) => s.id === p.stationId)?.name ?? '-'})`}</span></div>
-              <div className="text-sm text-slate-600">{p.transport === 'BLUETOOTH' ? `Bluetooth · tablet ${p.ownerDeviceName ?? '-'}` : `${p.host}:${p.port}`} · {p.paperWidthMm} mm {!p.isActive && '· nonaktif'}</div>
+              <div className="text-sm text-slate-600">{p.transport === 'BLUETOOTH' ? `Bluetooth · tablet ${p.ownerDeviceName ?? '-'}` : `${p.host}:${p.port}`} · {p.paperWidthMm} mm · {p.effectiveColumns} kolom{p.columns ? ' (manual)' : ''} {!p.isActive && '· nonaktif'}</div>
+              {colEdit?.id === p.id && (
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                  <label className="flex items-center gap-1">Kolom per baris <input aria-label="Jumlah kolom" type="number" min={20} max={64} inputMode="numeric" className="w-20 rounded-lg border border-slate-300 p-2" value={colEdit.value} onChange={(e) => setColEdit({ id: p.id, value: e.target.value })} /></label>
+                  <button className="btn btn-primary !min-h-10" disabled={busy || !(Number(colEdit.value) >= 20 && Number(colEdit.value) <= 64)} onClick={async () => { if (await run(() => api.patch(`/printers/${p.id}`, { columns: Number(colEdit.value) }), 'Jumlah kolom disimpan')) setColEdit(null); }}>Simpan</button>
+                  <button className="btn btn-ghost !min-h-10" disabled={busy || !p.columns} onClick={async () => { if (await run(() => api.patch(`/printers/${p.id}`, { columns: null }), 'Kolom kembali otomatis')) setColEdit(null); }}>Otomatis</button>
+                  <button className="btn btn-ghost !min-h-10" onClick={() => setColEdit(null)}>Batal</button>
+                  <span className="basis-full text-slate-500">Kalibrasi: cetak tes. Bila penggaris angka terpecah jadi dua baris, kecilkan kolom; bila berhenti jauh dari tepi kertas, besarkan. 20–64.</span>
+                </div>
+              )}
             </div>
             <button className="btn btn-ghost !min-h-10" disabled={busy || !p.isActive} onClick={() => run(() => api.post(`/printers/${p.id}/test`), 'Cetak tes dikirim')}>Cetak tes</button>
+            <button className="btn btn-ghost !min-h-10" disabled={busy} onClick={() => setColEdit({ id: p.id, value: String(p.effectiveColumns) })}>Kolom</button>
             <button className="btn btn-ghost !min-h-10" disabled={busy} onClick={() => run(() => api.patch(`/printers/${p.id}`, { isActive: !p.isActive }), p.isActive ? 'Printer dinonaktifkan' : 'Printer diaktifkan')}>{p.isActive ? 'Nonaktifkan' : 'Aktifkan'}</button>
           </div>
         ))}
@@ -130,7 +141,7 @@ function BluetoothSection({ printers, busy, run, reload }: { printers: Printer[]
     setWork(true);
     try {
       const mine = printers.find((p) => p.id === local.serverPrinterId);
-      await bt.print(local.address, renderTestPage(local.name, mine?.paperWidthMm ?? 80, new Date().toLocaleString('id-ID')).toBytes());
+      await bt.print(local.address, renderTestPage(local.name, mine?.paperWidthMm ?? 80, new Date().toLocaleString('id-ID'), mine?.columns).toBytes());
       notify('Tes langsung terkirim ke printer');
     } catch (e) { fail(e); } finally { setWork(false); }
   };
