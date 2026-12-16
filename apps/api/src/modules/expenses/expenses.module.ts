@@ -154,13 +154,18 @@ export class ExpensesController {
   }
   @Patch('categories/:id') @RequirePermissions('expense.approve')
   async patchCategory(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PatchCategoryDto) {
-    return this.db.tx(async (c) => {
+    try {
+    return await this.db.tx(async (c) => {
       const r = (await c.query('UPDATE expense_categories SET name=COALESCE($3,name), is_active=COALESCE($4,is_active), expense_group=COALESCE($5,expense_group) WHERE id=$1 AND store_id=$2 RETURNING id, name, is_active AS "isActive", is_sample AS "isSample", expense_group AS "group"',
         [id, a.storeId, dto.name?.trim() ?? null, dto.isActive ?? null, dto.group ?? null])).rows[0];
       if (!r) throw notFound('Kategori');
       await this.audit.log(a, a.storeId, 'expense.category_updated', 'expense_category', id, { ...dto }, c);
       return r;
     });
+    } catch (e) {
+      if ((e as { code?: string }).code === '23505') throw conflict('CATEGORY_EXISTS', 'Kategori sudah ada');
+      throw e;
+    }
   }
 
   @Get('settings') @RequirePermissions('expense.create')

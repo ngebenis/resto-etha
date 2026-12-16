@@ -13,6 +13,7 @@ import { Roles } from './pages/Roles';
 import { Tables } from './pages/Tables';
 import { Bank } from './pages/Bank';
 import { Consignment } from './pages/Consignment';
+import { ExpenseCategories } from './pages/ExpenseCategories';
 import { Users } from './pages/Users';
 import './index.css';
 
@@ -40,6 +41,7 @@ const TABS = [
   ['printers', 'Printer', 'printer.manage', Printers],
   ['bank', 'Kas & Bank', 'bank.view', Bank],
   ['consignment', 'Titipan', 'consignment.record', Consignment],
+  ['expcat', 'Kategori biaya', 'expense.approve', ExpenseCategories],
   ['audit', 'Audit log', 'audit.view', Audit],
   ['reports', 'Laporan', 'report.view', Reports],
 ] as const;

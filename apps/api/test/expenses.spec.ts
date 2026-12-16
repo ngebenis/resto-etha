@@ -137,4 +137,13 @@ describe('pengeluaran', () => {
     expect((await mgr.get('/reports/expenses/xlsx')).status).toBe(200);
     expect((await mgr.get('/reports/expenses/pdf')).status).toBe(200);
   });
+
+  it('ubah nama kategori ke nama yang sudah ada ditolak (409), ubah kelompok berhasil', async () => {
+    const cats = (await mgr.get('/expenses/categories')).body.data as { id: string; name: string }[];
+    const arang = cats.find((c) => c.name === 'Arang')!;
+    const r = await mgr.patch(`/expenses/categories/${arang.id}`, { name: 'es batu' });
+    expect(r.status).toBe(409);
+    expect(r.body.error.code).toBe('CATEGORY_EXISTS');
+    expect((await mgr.patch(`/expenses/categories/${arang.id}`, { group: 'FOOD' })).body.data.group).toBe('FOOD');
+  });
 });
