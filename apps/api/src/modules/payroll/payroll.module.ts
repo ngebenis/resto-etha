@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Injectable, Module, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { Type } from 'class-transformer';
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, MaxLength, Min, MinLength } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, Max, ValidateNested, IsOptional, IsString, IsUUID, Matches, MaxLength, Min, MinLength } from 'class-validator';
 import { PoolClient } from 'pg';
 import { AuditService } from '../../common/audit.service';
 import { assertDrawerCash } from '../../common/cash';
@@ -11,11 +11,12 @@ import { DbService } from '../../db/db.service';
 
 /**
  * Aturan penggajian (dari owner):
- *  - Upah HARIAN: satu hari hadir = satu upah (snapshot dari data karyawan saat dicatat). Tidak hadir = tidak ada baris.
+ *  - Upah HARIAN per hari hadir (snapshot dari data karyawan saat dicatat). Tidak hadir = tidak ada baris. Tidak ada kasbon.
+ *  - Setengah hari: tetap dibayar upah 1 hari penuh, tetapi uang makan hanya 1x.
+ *  - Uang makan: per kali makan (siang dan sore); hari penuh = 2x.
  *  - TIDAK ada uang lembur.
- *  - Bonus akhir pekan: setiap hari hadir pada Sabtu/Minggu (menurut zona waktu toko) mendapat `weekend_bonus` milik karyawan itu.
- *  - Bonus ekstra harian: opsional per hari hadir (dengan catatan).
- *  - Bonus per pekerjaan ekstra: catatan terpisah (deskripsi + nominal) untuk karyawan yang berhak.
+ *  - Bonus Sabtu/Minggu: SUKARELA untuk semua karyawan, tanpa rumus; dicatat manual (nominal bebas) pada hari Sabtu/Minggu.
+ *  - Bonus ekstra harian (opsional, wajib catatan) dan bonus per pekerjaan ekstra (untuk yang berhak).
  *  - Pembayaran harian: satu pembayaran melunasi semua item belum dibayar milik karyawan sampai tanggal tertentu.
  * Nominal tidak pernah di-seed; manajer mengisinya per karyawan.
  */
@@ -23,13 +24,14 @@ class EmployeeDto {
   @IsString() @MinLength(2) @MaxLength(100) fullName!: string;
   @IsOptional() @IsString() @MaxLength(60) position?: string;
   @Type(() => Number) @IsInt() @Min(0) dailyWage!: number;
-  @IsOptional() @Type(() => Number) @IsInt() @Min(0) weekendBonus?: number;
+  /** Uang makan per kali makan. */
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) mealAllowance?: number;
 }
 class PatchEmployeeDto {
   @IsOptional() @IsString() @MinLength(2) @MaxLength(100) fullName?: string;
   @IsOptional() @IsString() @MaxLength(60) position?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) dailyWage?: number;
-  @IsOptional() @Type(() => Number) @IsInt() @Min(0) weekendBonus?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) mealAllowance?: number;
   @IsOptional() @IsBoolean() isActive?: boolean;
 }
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -37,11 +39,17 @@ class AttendanceDto {
   @IsUUID() id!: string;
   @IsUUID() employeeId!: string;
   @IsOptional() @Matches(DATE) date?: string;
+  /** HALF: upah tetap 1 hari penuh, uang makan default 1x. */
+  @IsOptional() @IsIn(['FULL', 'HALF']) dayType?: 'FULL' | 'HALF';
+  /** Jumlah uang makan (0-2). Default: FULL 2, HALF 1. */
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(2) mealCount?: number;
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) dailyBonus?: number;
   @IsOptional() @IsString() @MaxLength(200) dailyBonusNote?: string;
   @IsOptional() @IsString() @MaxLength(200) note?: string;
 }
 class PatchAttendanceDto {
+  @IsOptional() @IsIn(['FULL', 'HALF']) dayType?: 'FULL' | 'HALF';
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(2) mealCount?: number;
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) dailyBonus?: number;
   @IsOptional() @IsString() @MaxLength(200) dailyBonusNote?: string;
   @IsOptional() @IsString() @MaxLength(200) note?: string;
@@ -52,6 +60,16 @@ class ExtraDto {
   @IsOptional() @Matches(DATE) date?: string;
   @IsString() @MinLength(3) @MaxLength(200) description!: string;
   @Type(() => Number) @IsInt() @Min(1) amount!: number;
+}
+class WeekendItemDto {
+  @IsUUID() id!: string;
+  @IsUUID() employeeId!: string;
+  @Type(() => Number) @IsInt() @Min(1) amount!: number;
+}
+class WeekendDto {
+  /** Harus hari Sabtu atau Minggu. */
+  @Matches(DATE) date!: string;
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100) @ValidateNested({ each: true }) @Type(() => WeekendItemDto) items!: WeekendItemDto[];
 }
 class ReasonDto { @IsString() @MinLength(3) @MaxLength(200) reason!: string; }
 class PayoutDto {
@@ -82,17 +100,17 @@ export class PayrollService {
   // ---------- karyawan ----------
   listEmployees(a: Actor, all: boolean) {
     return this.db.query(
-      `SELECT id, full_name AS "fullName", position, daily_wage AS "dailyWage", weekend_bonus AS "weekendBonus", is_active AS "isActive"
+      `SELECT id, full_name AS "fullName", position, daily_wage AS "dailyWage", meal_allowance AS "mealAllowance", is_active AS "isActive"
          FROM employees WHERE store_id=$1 AND ($2 OR is_active) ORDER BY is_active DESC, lower(full_name)`, [a.storeId, all]).then((r) => r.rows);
   }
   async createEmployee(a: Actor, dto: EmployeeDto) {
     try {
       return await this.db.tx(async (c) => {
         const e = (await c.query(
-          `INSERT INTO employees(store_id, full_name, position, daily_wage, weekend_bonus) VALUES ($1,$2,$3,$4,$5)
-           RETURNING id, full_name AS "fullName", position, daily_wage AS "dailyWage", weekend_bonus AS "weekendBonus", is_active AS "isActive"`,
-          [a.storeId, dto.fullName.trim(), dto.position?.trim() || null, dto.dailyWage, dto.weekendBonus ?? 0])).rows[0];
-        await this.audit.log(a, a.storeId, 'employee.created', 'employee', e.id, { dailyWage: dto.dailyWage, weekendBonus: dto.weekendBonus ?? 0 }, c);
+          `INSERT INTO employees(store_id, full_name, position, daily_wage, meal_allowance) VALUES ($1,$2,$3,$4,$5)
+           RETURNING id, full_name AS "fullName", position, daily_wage AS "dailyWage", meal_allowance AS "mealAllowance", is_active AS "isActive"`,
+          [a.storeId, dto.fullName.trim(), dto.position?.trim() || null, dto.dailyWage, dto.mealAllowance ?? 0])).rows[0];
+        await this.audit.log(a, a.storeId, 'employee.created', 'employee', e.id, { dailyWage: dto.dailyWage, mealAllowance: dto.mealAllowance ?? 0 }, c);
         return e;
       });
     } catch (e) {
@@ -103,15 +121,15 @@ export class PayrollService {
   async patchEmployee(a: Actor, id: string, dto: PatchEmployeeDto) {
     try {
       return await this.db.tx(async (c) => {
-        const old = (await c.query<{ daily_wage: number; weekend_bonus: number }>('SELECT daily_wage, weekend_bonus FROM employees WHERE id=$1 AND store_id=$2 FOR UPDATE', [id, a.storeId])).rows[0];
+        const old = (await c.query<{ daily_wage: number; meal_allowance: number }>('SELECT daily_wage, meal_allowance FROM employees WHERE id=$1 AND store_id=$2 FOR UPDATE', [id, a.storeId])).rows[0];
         if (!old) throw notFound('Karyawan');
         const e = (await c.query(
           `UPDATE employees SET full_name=COALESCE($2,full_name), position=COALESCE($3,position), daily_wage=COALESCE($4,daily_wage),
-                  weekend_bonus=COALESCE($5,weekend_bonus), is_active=COALESCE($6,is_active), updated_at=now() WHERE id=$1
-           RETURNING id, full_name AS "fullName", position, daily_wage AS "dailyWage", weekend_bonus AS "weekendBonus", is_active AS "isActive"`,
-          [id, dto.fullName?.trim() ?? null, dto.position?.trim() ?? null, dto.dailyWage ?? null, dto.weekendBonus ?? null, dto.isActive ?? null])).rows[0];
+                  meal_allowance=COALESCE($5,meal_allowance), is_active=COALESCE($6,is_active), updated_at=now() WHERE id=$1
+           RETURNING id, full_name AS "fullName", position, daily_wage AS "dailyWage", meal_allowance AS "mealAllowance", is_active AS "isActive"`,
+          [id, dto.fullName?.trim() ?? null, dto.position?.trim() ?? null, dto.dailyWage ?? null, dto.mealAllowance ?? null, dto.isActive ?? null])).rows[0];
         // Perubahan upah hanya berlaku untuk hari yang dicatat setelahnya; hari yang sudah tercatat memakai snapshot-nya.
-        await this.audit.log(a, a.storeId, 'employee.updated', 'employee', id, { ...dto, previousWage: old.daily_wage, previousWeekendBonus: old.weekend_bonus }, c);
+        await this.audit.log(a, a.storeId, 'employee.updated', 'employee', id, { ...dto, previousWage: old.daily_wage, previousMealAllowance: old.meal_allowance }, c);
         return e;
       });
     } catch (e) {
@@ -124,22 +142,23 @@ export class PayrollService {
   async recordAttendance(a: Actor, dto: AttendanceDto) {
     await this.db.tx(async (c) => {
       if ((await c.query('SELECT 1 FROM attendance_days WHERE id=$1 AND store_id=$2', [dto.id, a.storeId])).rows[0]) return; // kirim ulang
-      const emp = (await c.query<{ daily_wage: number; weekend_bonus: number; is_active: boolean }>('SELECT daily_wage, weekend_bonus, is_active FROM employees WHERE id=$1 AND store_id=$2', [dto.employeeId, a.storeId])).rows[0];
+      const emp = (await c.query<{ daily_wage: number; meal_allowance: number; is_active: boolean }>('SELECT daily_wage, meal_allowance, is_active FROM employees WHERE id=$1 AND store_id=$2', [dto.employeeId, a.storeId])).rows[0];
       if (!emp) throw notFound('Karyawan');
       if (!emp.is_active) throw conflict('EMPLOYEE_INACTIVE', 'Karyawan nonaktif');
       const date = await this.workDate(c, a, dto.date);
       const bonus = dto.dailyBonus ?? 0;
       if (bonus > 0 && (dto.dailyBonusNote?.trim().length ?? 0) < 3) throw badRequest('VALIDATION_ERROR', 'Bonus harian wajib disertai catatan');
-      const weekend = (await c.query<{ w: boolean }>('SELECT extract(isodow from $1::date) IN (6,7) AS w', [date])).rows[0].w;
+      const dayType = dto.dayType ?? 'FULL';
+      const meals = dto.mealCount ?? (dayType === 'HALF' ? 1 : 2);
       try {
         await c.query(
-          `INSERT INTO attendance_days(id, store_id, employee_id, work_date, wage, weekend_bonus, daily_bonus, daily_bonus_note, note, recorded_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-          [dto.id, a.storeId, dto.employeeId, date, emp.daily_wage, weekend ? emp.weekend_bonus : 0, bonus, bonus > 0 ? dto.dailyBonusNote!.trim() : null, dto.note?.trim() || null, a.id]);
+          `INSERT INTO attendance_days(id, store_id, employee_id, work_date, wage, day_type, meal_count, meal_allowance, daily_bonus, daily_bonus_note, note, recorded_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+          [dto.id, a.storeId, dto.employeeId, date, emp.daily_wage, dayType, meals, emp.meal_allowance, bonus, bonus > 0 ? dto.dailyBonusNote!.trim() : null, dto.note?.trim() || null, a.id]);
       } catch (e) {
         if ((e as { code?: string }).code === '23505') throw conflict('ALREADY_RECORDED', 'Kehadiran karyawan ini pada tanggal tersebut sudah tercatat');
         throw e;
       }
-      await this.audit.log(a, a.storeId, 'attendance.recorded', 'attendance', dto.id, { employeeId: dto.employeeId, date, wage: emp.daily_wage, weekendBonus: weekend ? emp.weekend_bonus : 0, dailyBonus: bonus }, c);
+      await this.audit.log(a, a.storeId, 'attendance.recorded', 'attendance', dto.id, { employeeId: dto.employeeId, date, wage: emp.daily_wage, dayType, meals, mealAllowance: emp.meal_allowance, dailyBonus: bonus }, c);
     });
     return this.getAttendance(a, dto.id);
   }
@@ -158,12 +177,14 @@ export class PayrollService {
   async patchAttendance(a: Actor, id: string, dto: PatchAttendanceDto) {
     await this.db.tx(async (c) => {
       await this.lockAtt(c, a, id);
-      const cur = (await c.query<{ daily_bonus: number; daily_bonus_note: string | null }>('SELECT daily_bonus, daily_bonus_note FROM attendance_days WHERE id=$1', [id])).rows[0];
+      const cur = (await c.query<{ daily_bonus: number; daily_bonus_note: string | null; day_type: string; meal_count: number }>('SELECT daily_bonus, daily_bonus_note, day_type, meal_count FROM attendance_days WHERE id=$1', [id])).rows[0];
+      const dayType = dto.dayType ?? cur.day_type;
+      const meals = dto.mealCount ?? (dto.dayType && dto.dayType !== cur.day_type ? (dayType === 'HALF' ? 1 : 2) : cur.meal_count);
       const bonus = dto.dailyBonus ?? cur.daily_bonus;
       const note = dto.dailyBonusNote !== undefined ? dto.dailyBonusNote.trim() : cur.daily_bonus_note;
       if (bonus > 0 && (note?.length ?? 0) < 3) throw badRequest('VALIDATION_ERROR', 'Bonus harian wajib disertai catatan');
-      await c.query('UPDATE attendance_days SET daily_bonus=$2, daily_bonus_note=$3, note=COALESCE($4,note) WHERE id=$1', [id, bonus, bonus > 0 ? note : null, dto.note?.trim() ?? null]);
-      await this.audit.log(a, a.storeId, 'attendance.updated', 'attendance', id, { previousDailyBonus: cur.daily_bonus, dailyBonus: bonus }, c);
+      await c.query('UPDATE attendance_days SET daily_bonus=$2, daily_bonus_note=$3, note=COALESCE($4,note), day_type=$5, meal_count=$6 WHERE id=$1', [id, bonus, bonus > 0 ? note : null, dto.note?.trim() ?? null, dayType, meals]);
+      await this.audit.log(a, a.storeId, 'attendance.updated', 'attendance', id, { previousDailyBonus: cur.daily_bonus, dailyBonus: bonus, previousDayType: cur.day_type, dayType, previousMeals: cur.meal_count, meals }, c);
     });
     return this.getAttendance(a, id);
   }
@@ -197,6 +218,30 @@ export class PayrollService {
     });
     return (await this.db.query(`${EXTRA_SQL} WHERE x.id=$1`, [dto.id])).rows[0];
   }
+  /** Bonus Sabtu/Minggu sukarela: nominal bebas per orang, tanpa rumus. */
+  async giveWeekend(a: Actor, dto: WeekendDto) {
+    await this.db.tx(async (c) => {
+      const date = await this.workDate(c, a, dto.date);
+      const dow = (await c.query<{ d: number }>('SELECT extract(isodow from $1::date)::int AS d', [date])).rows[0].d;
+      if (dow !== 6 && dow !== 7) throw badRequest('NOT_WEEKEND', 'Bonus akhir pekan hanya untuk hari Sabtu atau Minggu');
+      if (new Set(dto.items.map((i) => i.employeeId)).size !== dto.items.length) throw badRequest('VALIDATION_ERROR', 'Karyawan duplikat dalam satu permintaan');
+      for (const it of dto.items) {
+        if ((await c.query('SELECT 1 FROM extra_job_bonuses WHERE id=$1 AND store_id=$2', [it.id, a.storeId])).rows[0]) continue; // kirim ulang
+        const emp = (await c.query<{ is_active: boolean }>('SELECT is_active FROM employees WHERE id=$1 AND store_id=$2', [it.employeeId, a.storeId])).rows[0];
+        if (!emp) throw notFound('Karyawan');
+        if (!emp.is_active) throw conflict('EMPLOYEE_INACTIVE', 'Karyawan nonaktif');
+        try {
+          await c.query(`INSERT INTO extra_job_bonuses(id, store_id, employee_id, work_date, description, amount, kind, recorded_by) VALUES ($1,$2,$3,$4,'Bonus akhir pekan (sukarela)',$5,'WEEKEND',$6)`,
+            [it.id, a.storeId, it.employeeId, date, it.amount, a.id]);
+        } catch (e) {
+          if ((e as { code?: string }).code === '23505') throw conflict('ALREADY_GIVEN', 'Bonus akhir pekan untuk karyawan ini pada tanggal tersebut sudah dicatat');
+          throw e;
+        }
+        await this.audit.log(a, a.storeId, 'weekend_bonus.given', 'extra_bonus', it.id, { employeeId: it.employeeId, date, amount: it.amount }, c);
+      }
+    });
+    return this.listExtra(a, dto.date, dto.date);
+  }
   async cancelExtra(a: Actor, id: string, dto: ReasonDto) {
     await this.db.tx(async (c) => {
       const r = (await c.query<{ status: string; payout_id: string | null }>('SELECT status, payout_id FROM extra_job_bonuses WHERE id=$1 AND store_id=$2 FOR UPDATE', [id, a.storeId])).rows[0];
@@ -220,12 +265,13 @@ export class PayrollService {
     const d = dateOk(upTo) ?? today;
     const rows = (await this.db.query(
       `SELECT e.id AS "employeeId", e.full_name AS "fullName",
-              COALESCE(att.days,0)::int AS days, COALESCE(att.wage,0) AS wage, COALESCE(att.weekend,0) AS weekend, COALESCE(att.bonus,0) AS "dailyBonus", COALESCE(x.amount,0) AS extra,
-              COALESCE(att.wage,0)+COALESCE(att.weekend,0)+COALESCE(att.bonus,0)+COALESCE(x.amount,0) AS total
+              COALESCE(att.days,0)::int AS days, COALESCE(att.half,0)::int AS "halfDays", COALESCE(att.wage,0) AS wage, COALESCE(att.meal,0) AS meal, COALESCE(att.bonus,0) AS "dailyBonus",
+              COALESCE(x.weekend,0) AS weekend, COALESCE(x.extra,0) AS extra,
+              COALESCE(att.wage,0)+COALESCE(att.meal,0)+COALESCE(att.bonus,0)+COALESCE(x.weekend,0)+COALESCE(x.extra,0) AS total
          FROM employees e
-         LEFT JOIN LATERAL (SELECT count(*) days, sum(wage) wage, sum(weekend_bonus) weekend, sum(daily_bonus) bonus FROM attendance_days WHERE employee_id=e.id AND status='ACTIVE' AND payout_id IS NULL AND work_date <= $2) att ON true
-         LEFT JOIN LATERAL (SELECT sum(amount) amount FROM extra_job_bonuses WHERE employee_id=e.id AND status='ACTIVE' AND payout_id IS NULL AND work_date <= $2) x ON true
-        WHERE e.store_id=$1 AND (COALESCE(att.days,0) > 0 OR COALESCE(x.amount,0) > 0) ORDER BY e.full_name`, [a.storeId, d])).rows as { total: number }[];
+         LEFT JOIN LATERAL (SELECT count(*) days, count(*) FILTER (WHERE day_type='HALF') half, sum(wage) wage, sum(meal_allowance*meal_count) meal, sum(daily_bonus) bonus FROM attendance_days WHERE employee_id=e.id AND status='ACTIVE' AND payout_id IS NULL AND work_date <= $2) att ON true
+         LEFT JOIN LATERAL (SELECT count(*) n, sum(amount) FILTER (WHERE kind='WEEKEND') weekend, sum(amount) FILTER (WHERE kind='EXTRA_JOB') extra FROM extra_job_bonuses WHERE employee_id=e.id AND status='ACTIVE' AND payout_id IS NULL AND work_date <= $2) x ON true
+        WHERE e.store_id=$1 AND (COALESCE(att.days,0) > 0 OR COALESCE(x.n,0) > 0) ORDER BY e.full_name`, [a.storeId, d])).rows as { total: number }[];
     return { upTo: d, rows, total: rows.reduce((s, r) => s + Number(r.total), 0) };
   }
 
@@ -242,12 +288,12 @@ export class PayrollService {
       const upTo = dto.upTo ?? today;
       if (!isValidDate(upTo)) throw badRequest('VALIDATION_ERROR', 'Tanggal tidak valid');
       if (upTo > today) throw badRequest('DATE_IN_FUTURE', 'Tanggal tidak boleh di masa depan');
-      const att = (await c.query<{ n: number; wage: number; weekend: number; bonus: number }>(
-        `SELECT count(*)::int n, COALESCE(sum(wage),0) wage, COALESCE(sum(weekend_bonus),0) weekend, COALESCE(sum(daily_bonus),0) bonus
+      const att = (await c.query<{ n: number; wage: number; meal: number; bonus: number }>(
+        `SELECT count(*)::int n, COALESCE(sum(wage),0) wage, COALESCE(sum(meal_allowance*meal_count),0) meal, COALESCE(sum(daily_bonus),0) bonus
            FROM attendance_days WHERE employee_id=$1 AND status='ACTIVE' AND payout_id IS NULL AND work_date <= $2`, [dto.employeeId, upTo])).rows[0];
-      const ex = (await c.query<{ n: number; amount: number }>(
-        `SELECT count(*)::int n, COALESCE(sum(amount),0) amount FROM extra_job_bonuses WHERE employee_id=$1 AND status='ACTIVE' AND payout_id IS NULL AND work_date <= $2`, [dto.employeeId, upTo])).rows[0];
-      const amount = Number(att.wage) + Number(att.weekend) + Number(att.bonus) + Number(ex.amount);
+      const ex = (await c.query<{ n: number; weekend: number; extra: number }>(
+        `SELECT count(*)::int n, COALESCE(sum(amount) FILTER (WHERE kind='WEEKEND'),0) weekend, COALESCE(sum(amount) FILTER (WHERE kind='EXTRA_JOB'),0) extra FROM extra_job_bonuses WHERE employee_id=$1 AND status='ACTIVE' AND payout_id IS NULL AND work_date <= $2`, [dto.employeeId, upTo])).rows[0];
+      const amount = Number(att.wage) + Number(att.meal) + Number(att.bonus) + Number(ex.weekend) + Number(ex.extra);
       if (att.n + ex.n === 0 || amount <= 0) throw conflict('NOTHING_TO_PAY', 'Tidak ada upah/bonus belum dibayar sampai tanggal tersebut');
       let sessionId: string | null = null;
       if (dto.source === 'CASH_DRAWER') {
@@ -257,9 +303,9 @@ export class PayrollService {
         await assertDrawerCash(c, sessionId, amount);
       }
       await c.query(
-        `INSERT INTO payroll_payouts(id, store_id, employee_id, paid_date, up_to_date, wage_total, weekend_total, daily_bonus_total, extra_total, amount, source, cash_session_id, paid_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-        [dto.id, a.storeId, dto.employeeId, today, upTo, att.wage, att.weekend, att.bonus, ex.amount, amount, dto.source, sessionId, a.id]);
+        `INSERT INTO payroll_payouts(id, store_id, employee_id, paid_date, up_to_date, wage_total, meal_total, weekend_total, daily_bonus_total, extra_total, amount, source, cash_session_id, paid_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+        [dto.id, a.storeId, dto.employeeId, today, upTo, att.wage, att.meal, ex.weekend, att.bonus, ex.extra, amount, dto.source, sessionId, a.id]);
       await c.query(`UPDATE attendance_days SET payout_id=$1 WHERE employee_id=$2 AND status='ACTIVE' AND payout_id IS NULL AND work_date <= $3`, [dto.id, dto.employeeId, upTo]);
       await c.query(`UPDATE extra_job_bonuses SET payout_id=$1 WHERE employee_id=$2 AND status='ACTIVE' AND payout_id IS NULL AND work_date <= $3`, [dto.id, dto.employeeId, upTo]);
       await this.audit.log(a, a.storeId, 'payroll.paid', 'payroll_payout', dto.id, { employeeId: dto.employeeId, amount, upTo, days: att.n, extraItems: ex.n, source: dto.source }, c);
@@ -294,15 +340,15 @@ export class PayrollService {
 }
 
 const ATT_SQL = `
-  SELECT d.id, d.employee_id AS "employeeId", e.full_name AS "employeeName", d.work_date::text AS date, d.wage, d.weekend_bonus AS "weekendBonus",
+  SELECT d.id, d.employee_id AS "employeeId", e.full_name AS "employeeName", d.work_date::text AS date, d.wage, d.day_type AS "dayType", d.meal_count AS "mealCount", d.meal_allowance AS "mealAllowance", (d.meal_allowance * d.meal_count) AS "mealTotal",
          d.daily_bonus AS "dailyBonus", d.daily_bonus_note AS "dailyBonusNote", d.note, d.status, d.cancel_reason AS "cancelReason", d.payout_id AS "payoutId",
-         (d.wage + d.weekend_bonus + d.daily_bonus) AS total
+         (d.wage + d.meal_allowance * d.meal_count + d.daily_bonus) AS total
     FROM attendance_days d JOIN employees e ON e.id=d.employee_id`;
 const EXTRA_SQL = `
-  SELECT x.id, x.employee_id AS "employeeId", e.full_name AS "employeeName", x.work_date::text AS date, x.description, x.amount, x.status, x.cancel_reason AS "cancelReason", x.payout_id AS "payoutId"
+  SELECT x.id, x.employee_id AS "employeeId", e.full_name AS "employeeName", x.work_date::text AS date, x.description, x.amount, x.kind, x.status, x.cancel_reason AS "cancelReason", x.payout_id AS "payoutId"
     FROM extra_job_bonuses x JOIN employees e ON e.id=x.employee_id`;
 const PAYOUT_SQL = `
-  SELECT p.id, p.employee_id AS "employeeId", e.full_name AS "employeeName", p.paid_date::text AS "paidDate", p.up_to_date::text AS "upTo", p.wage_total AS "wageTotal",
+  SELECT p.id, p.employee_id AS "employeeId", e.full_name AS "employeeName", p.paid_date::text AS "paidDate", p.up_to_date::text AS "upTo", p.wage_total AS "wageTotal", p.meal_total AS "mealTotal",
          p.weekend_total AS "weekendTotal", p.daily_bonus_total AS "dailyBonusTotal", p.extra_total AS "extraTotal", p.amount, p.source, p.status, p.void_reason AS "voidReason",
          u.full_name AS "paidByName", p.created_at AS "createdAt"
     FROM payroll_payouts p JOIN employees e ON e.id=p.employee_id JOIN users u ON u.id=p.paid_by`;
@@ -330,6 +376,8 @@ export class PayrollController {
   extra(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.svc.listExtra(a, f, t); }
   @Post('extra-bonuses') @HttpCode(200) @RequirePermissions('hr.manage')
   createExtra(@CurrentActor() a: Actor, @Body() dto: ExtraDto) { return this.svc.createExtra(a, dto); }
+  @Post('weekend-bonuses') @HttpCode(200) @RequirePermissions('hr.manage')
+  weekend(@CurrentActor() a: Actor, @Body() dto: WeekendDto) { return this.svc.giveWeekend(a, dto); }
   @Post('extra-bonuses/:id/cancel') @HttpCode(200) @RequirePermissions('hr.manage')
   cancelExtra(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ReasonDto) { return this.svc.cancelExtra(a, id, dto); }
 

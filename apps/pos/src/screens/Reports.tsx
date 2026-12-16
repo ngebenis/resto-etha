@@ -86,7 +86,7 @@ export function ReportsModal({ onClose }: { onClose: () => void }) {
             <p className="mt-2 text-xs text-slate-500">{data.note}</p>
           </>}
           {tab === 'payroll' && <>
-            <Table rows={rows} foot={data.totals} cols={[['name', 'Karyawan'], ['days', 'Hari'], ['wage', 'Upah', rp], ['weekend', 'Bonus akhir pekan', rp], ['dailyBonus', 'Bonus harian', rp], ['extra', 'Bonus ekstra', rp], ['total', 'Total', rp], ['paid', 'Dibayar', rp], ['unpaid', 'Belum dibayar', rp]]} />
+            <Table rows={rows} foot={data.totals} cols={[['name', 'Karyawan'], ['days', 'Hari'], ['wage', 'Upah', rp], ['meal', 'Uang makan', rp], ['dailyBonus', 'Bonus harian', rp], ['weekend', 'Bonus Sabtu/Minggu', rp], ['extra', 'Bonus ekstra', rp], ['total', 'Total', rp], ['paid', 'Dibayar', rp], ['unpaid', 'Belum dibayar', rp]]} />
             {data.payoutsByPaidDate != null && <p className="mt-2 text-sm text-slate-600">Kas keluar untuk upah pada periode ini (menurut tanggal bayar): laci {rp((data.payoutsByPaidDate as Row).fromDrawer)} · sumber lain {rp((data.payoutsByPaidDate as Row).fromOther)}</p>}
             <p className="mt-1 text-xs text-slate-500">{data.note}</p>
           </>}

@@ -23,7 +23,7 @@ Layar KDS menampilkan tiket urut masuk. Ubah status item: Baru → Disiapkan →
 - Karyawan keluar / perangkat hilang: lihat `docs/security.md` (nonaktifkan pengguna / cabut perangkat; saat ini via API).
 
 ## Gaji harian (manager)
-Tombol **Gaji**: tiap hari catat siapa yang hadir (tab Absensi; bonus akhir pekan otomatis di Sabtu/Minggu). Bonus harian/bonus pekerjaan ekstra dicatat dengan catatan. Saat membayar: tab *Bayar upah* → pilih sumber (laci shift Anda atau sumber lain) → **Bayar**. Tidak ada uang lembur. ⚑ Nominal upah/bonus per orang diisi oleh manager sesuai kebijakan owner.
+Tombol **Gaji**: tiap hari catat siapa yang hadir (tab Absensi; hari penuh = upah + uang makan 2x; centang *Setengah hari* = upah penuh, uang makan 1x). Bonus Sabtu/Minggu bersifat sukarela: tab *Bonus Sabtu/Minggu*, isi nominal per orang. Bonus harian/bonus pekerjaan ekstra dicatat dengan catatan. Tidak ada kasbon. Saat membayar: tab *Bayar upah* → pilih sumber (laci shift Anda atau sumber lain) → **Bayar**. Tidak ada uang lembur. ⚑ Nominal upah/bonus per orang diisi oleh manager sesuai kebijakan owner.
 
 ## Gangguan dan pemulihan
 | Gejala | Tindakan |

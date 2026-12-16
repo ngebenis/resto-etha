@@ -19,7 +19,7 @@ beforeEach(async () => {
 
 // 2026-12-05 = Sabtu, 06 = Minggu, 07 = Senin, 08 = Selasa (semua di masa lalu terhadap jam sistem uji)
 const SAT = '2026-12-05', SUN = '2026-12-06', MON = '2026-12-07', TUE = '2026-12-08';
-const emp = async (name = 'Budi', wage = 100000, weekend = 25000) => (await mgr.post('/employees', { fullName: name, position: 'Pelayan', dailyWage: wage, weekendBonus: weekend })).body.data as { id: string };
+const emp = async (name = 'Budi', wage = 100000, meal = 0) => (await mgr.post('/employees', { fullName: name, position: 'Pelayan', dailyWage: wage, mealAllowance: meal })).body.data as { id: string };
 const hadir = (employeeId: string, date: string, extra: object = {}) => mgr.post('/attendance', { id: randomUUID(), employeeId, date, ...extra });
 const pay = (c: Client, employeeId: string, source = 'OTHER', extra: object = {}) => c.post('/payroll/payouts', { id: randomUUID(), employeeId, source, ...extra });
 
@@ -46,22 +46,43 @@ describe('karyawan', () => {
   });
 });
 
-describe('absensi, upah harian, bonus akhir pekan', () => {
-  it('hari kerja hanya upah; Sabtu/Minggu + bonus akhir pekan; tidak ada lembur', async () => {
-    const e = await emp('Budi', 100000, 25000);
+describe('absensi, upah harian, uang makan, setengah hari', () => {
+  it('hari penuh: upah + 2x uang makan; tidak ada otomatis bonus akhir pekan; tidak ada lembur', async () => {
+    const e = await emp('Budi', 100000, 15000);
     const mon = (await hadir(e.id, MON)).body.data;
     const sat = (await hadir(e.id, SAT)).body.data;
-    const sun = (await hadir(e.id, SUN)).body.data;
-    expect(mon).toMatchObject({ wage: 100000, weekendBonus: 0, total: 100000 });
-    expect(sat).toMatchObject({ wage: 100000, weekendBonus: 25000, total: 125000 });
-    expect(sun).toMatchObject({ weekendBonus: 25000, total: 125000 });
+    expect(mon).toMatchObject({ wage: 100000, dayType: 'FULL', mealCount: 2, mealAllowance: 15000, mealTotal: 30000, total: 130000 });
+    expect(sat).toMatchObject({ wage: 100000, mealTotal: 30000, total: 130000 }); // Sabtu: tanpa tambahan otomatis
     const due = (await mgr.get('/payroll/due')).body.data;
-    expect(due.total).toBe(350000);
-    expect(due.rows[0]).toMatchObject({ days: 3, wage: 300000, weekend: 50000, dailyBonus: 0, extra: 0, total: 350000 });
+    expect(due.total).toBe(260000);
+    expect(due.rows[0]).toMatchObject({ days: 2, halfDays: 0, wage: 200000, meal: 60000, weekend: 0, dailyBonus: 0, extra: 0, total: 260000 });
+  });
+
+  it('setengah hari: upah penuh, uang makan 1x; jumlah makan bisa diatur 0-2; ubah jenis hari mereset makan', async () => {
+    const e = await emp('Budi', 100000, 15000);
+    const h = (await hadir(e.id, MON, { dayType: 'HALF' })).body.data;
+    expect(h).toMatchObject({ dayType: 'HALF', wage: 100000, mealCount: 1, mealTotal: 15000, total: 115000 });
+    expect((await hadir(e.id, TUE, { dayType: 'HALF', mealCount: 0 })).body.data).toMatchObject({ mealCount: 0, total: 100000 });
+    expect((await hadir(e.id, SAT, { mealCount: 3 })).status).toBe(400);
+    expect((await hadir(e.id, SAT, { dayType: 'QUARTER' })).status).toBe(400);
+    const p = (await mgr.patch(`/attendance/${h.id}`, { dayType: 'FULL' })).body.data;
+    expect(p).toMatchObject({ dayType: 'FULL', mealCount: 2, total: 130000 });
+    const due = (await mgr.get('/payroll/due')).body.data.rows[0];
+    expect(due).toMatchObject({ days: 2, halfDays: 1, meal: 30000 });
+  });
+
+  it('snapshot uang makan: perubahan nominal tidak mengubah hari yang sudah tercatat', async () => {
+    const e = await emp('Budi', 100000, 10000);
+    await hadir(e.id, MON);
+    await mgr.patch(`/employees/${e.id}`, { mealAllowance: 20000 });
+    await hadir(e.id, TUE);
+    const rows = (await mgr.get(`/attendance?employeeId=${e.id}`)).body.data as { date: string; mealAllowance: number }[];
+    expect(rows.find((r) => r.date === MON)!.mealAllowance).toBe(10000);
+    expect(rows.find((r) => r.date === TUE)!.mealAllowance).toBe(20000);
   });
 
   it('snapshot: perubahan upah tidak mengubah hari yang sudah tercatat, hanya hari berikutnya', async () => {
-    const e = await emp('Budi', 100000, 25000);
+    const e = await emp('Budi', 100000);
     await hadir(e.id, MON);
     await mgr.patch(`/employees/${e.id}`, { dailyWage: 120000 });
     await hadir(e.id, TUE);
@@ -97,9 +118,31 @@ describe('absensi, upah harian, bonus akhir pekan', () => {
   });
 });
 
+describe('bonus Sabtu/Minggu sukarela', () => {
+  it('hanya Sabtu/Minggu; nominal bebas per orang; satu per orang per hari; idempoten; bisa dibatalkan sebelum dibayar', async () => {
+    const a = await emp('Budi'); const b = await emp('Siti');
+    const items = [{ id: randomUUID(), employeeId: a.id, amount: 20000 }, { id: randomUUID(), employeeId: b.id, amount: 10000 }];
+    expect((await mgr.post('/weekend-bonuses', { date: MON, items })).body.error.code).toBe('NOT_WEEKEND');
+    expect((await mgr.post('/weekend-bonuses', { date: '2999-01-06', items })).body.error.code).toBe('DATE_IN_FUTURE');
+    expect((await mgr.post('/weekend-bonuses', { date: SAT, items: [{ ...items[0], amount: 0 }] })).status).toBe(400);
+    expect((await mgr.post('/weekend-bonuses', { date: SAT, items: [items[0], { ...items[0], id: randomUUID() }] })).status).toBe(400);
+    expect((await kasir.post('/weekend-bonuses', { date: SAT, items })).status).toBe(403);
+    const r = await mgr.post('/weekend-bonuses', { date: SAT, items });
+    expect(r.status).toBe(200);
+    expect((r.body.data as { amount: number; kind: string }[]).map((x) => [x.kind, x.amount]).sort()).toEqual([['WEEKEND', 10000], ['WEEKEND', 20000]]);
+    expect((await mgr.post('/weekend-bonuses', { date: SAT, items })).status).toBe(200); // kirim ulang, id sama
+    expect((await pool.query(`SELECT count(*)::int n FROM extra_job_bonuses WHERE kind='WEEKEND'`)).rows[0].n).toBe(2);
+    expect((await mgr.post('/weekend-bonuses', { date: SAT, items: [{ id: randomUUID(), employeeId: a.id, amount: 5000 }] })).body.error.code).toBe('ALREADY_GIVEN');
+    expect((await mgr.get('/payroll/due')).body.data.rows.find((x: { fullName: string }) => x.fullName === 'Budi')).toMatchObject({ days: 0, weekend: 20000, extra: 0, total: 20000 });
+    expect((await mgr.post(`/extra-bonuses/${items[0].id}/cancel`, { reason: 'salah input' })).body.data.status).toBe('CANCELLED');
+    expect((await mgr.post('/weekend-bonuses', { date: SAT, items: [{ id: randomUUID(), employeeId: a.id, amount: 5000 }] })).status).toBe(200); // bisa dicatat ulang setelah batal
+    expect((await pool.query(`SELECT count(*)::int n FROM audit_logs WHERE action='weekend_bonus.given'`)).rows[0].n).toBe(3);
+  });
+});
+
 describe('bonus pekerjaan ekstra', () => {
   it('dicatat per orang, tanggal & deskripsi; ikut dibayar; dapat dibatalkan sebelum dibayar', async () => {
-    const e = await emp('Budi', 100000, 0);
+    const e = await emp('Budi', 100000);
     const x = { id: randomUUID(), employeeId: e.id, date: MON, description: 'Bersihkan gudang', amount: 30000 };
     expect((await mgr.post('/extra-bonuses', x)).body.data).toMatchObject({ amount: 30000, status: 'ACTIVE' });
     expect((await mgr.post('/extra-bonuses', x)).status).toBe(200);
@@ -113,19 +156,20 @@ describe('bonus pekerjaan ekstra', () => {
 
 describe('pembayaran harian', () => {
   it('melunasi semua item belum dibayar sampai tanggal; tidak bisa dibayar dua kali; kirim ulang idempoten', async () => {
-    const e = await emp('Budi', 100000, 25000);
-    await hadir(e.id, SAT); await hadir(e.id, MON, { dailyBonus: 10000, dailyBonusNote: 'Lembur kerja bagus' });
+    const e = await emp('Budi', 100000, 10000);
+    await hadir(e.id, SAT, { dayType: 'HALF' }); await hadir(e.id, MON, { dailyBonus: 10000, dailyBonusNote: 'Lembur kerja bagus' });
     await mgr.post('/extra-bonuses', { id: randomUUID(), employeeId: e.id, date: MON, description: 'Antar pesanan', amount: 5000 });
+    await mgr.post('/weekend-bonuses', { date: SAT, items: [{ id: randomUUID(), employeeId: e.id, amount: 25000 }] });
     await hadir(e.id, TUE);
     // hanya sampai Senin: Selasa belum
     const id = randomUUID();
     const r = await mgr.post('/payroll/payouts', { id, employeeId: e.id, source: 'OTHER', upTo: MON });
-    expect(r.body.data).toMatchObject({ wageTotal: 200000, weekendTotal: 25000, dailyBonusTotal: 10000, extraTotal: 5000, amount: 240000, status: 'PAID' });
+    expect(r.body.data).toMatchObject({ wageTotal: 200000, mealTotal: 30000, weekendTotal: 25000, dailyBonusTotal: 10000, extraTotal: 5000, amount: 270000, status: 'PAID' });
     expect((await mgr.post('/payroll/payouts', { id, employeeId: e.id, source: 'OTHER', upTo: MON })).status).toBe(200);
     expect((await pool.query('SELECT count(*)::int n FROM payroll_payouts')).rows[0].n).toBe(1);
     expect((await pay(mgr, e.id, 'OTHER', { upTo: MON })).body.error.code).toBe('NOTHING_TO_PAY');
-    expect((await mgr.get('/payroll/due')).body.data.total).toBe(100000); // Selasa
-    expect((await pay(mgr, e.id)).body.data.amount).toBe(100000);
+    expect((await mgr.get('/payroll/due')).body.data.total).toBe(120000); // Selasa: upah + 2x makan
+    expect((await pay(mgr, e.id)).body.data.amount).toBe(120000);
     expect((await pay(mgr, e.id)).body.error.code).toBe('NOTHING_TO_PAY');
     // sudah dibayar: tidak bisa ubah/batalkan
     const att = (await mgr.get(`/attendance?employeeId=${e.id}`)).body.data[0];
@@ -149,7 +193,7 @@ describe('pembayaran harian', () => {
   });
 
   it('dari kas laci: wajib shift terbuka, mengurangi kas harapan dan selisih tutup shift, saldo tidak boleh minus', async () => {
-    const e = await emp('Budi', 100000, 0);
+    const e = await emp('Budi', 100000);
     await hadir(e.id, MON); await hadir(e.id, TUE);
     expect((await pay(mgr, e.id, 'CASH_DRAWER')).body.error.code).toBe('NO_OPEN_SHIFT');
     const s = (await mgr.post('/cash-sessions/open', { openingCash: 150000 })).body.data;
@@ -161,7 +205,7 @@ describe('pembayaran harian', () => {
   });
 
   it('void pembayaran: alasan wajib, item kembali belum dibayar, kas laci pulih; laci tidak bisa di-void setelah shift ditutup', async () => {
-    const e = await emp('Budi', 100000, 0);
+    const e = await emp('Budi', 100000);
     await hadir(e.id, MON);
     const s = (await mgr.post('/cash-sessions/open', { openingCash: 200000 })).body.data;
     const p = (await pay(mgr, e.id, 'CASH_DRAWER')).body.data;
@@ -179,16 +223,17 @@ describe('pembayaran harian', () => {
 
 describe('laporan penggajian', () => {
   it('cocok dengan SQL independen; dibayar vs belum dibayar; tidak ada lembur; kasir/supervisor tanpa hr.view ditolak', async () => {
-    const b = await emp('Budi', 100000, 25000); const s = await emp('Siti', 80000, 0);
-    await hadir(b.id, SAT); await hadir(b.id, MON); await hadir(s.id, SUN, { dailyBonus: 10000, dailyBonusNote: 'Jaga kasir' });
+    const b = await emp('Budi', 100000, 10000); const s = await emp('Siti', 80000);
+    await hadir(b.id, SAT); await hadir(b.id, MON, { dayType: 'HALF' });
+    await mgr.post('/weekend-bonuses', { date: SAT, items: [{ id: randomUUID(), employeeId: b.id, amount: 25000 }] }); await hadir(s.id, SUN, { dailyBonus: 10000, dailyBonusNote: 'Jaga kasir' });
     await mgr.post('/extra-bonuses', { id: randomUUID(), employeeId: s.id, date: SUN, description: 'Belanja pasar', amount: 15000 });
     await pay(mgr, b.id, 'OTHER', { upTo: SAT });
     const r = (await mgr.get(`/reports/payroll?from=${SAT}&to=${TUE}`)).body.data;
     const budi = r.rows.find((x: { name: string }) => x.name === 'Budi'); const siti = r.rows.find((x: { name: string }) => x.name === 'Siti');
-    expect(budi).toMatchObject({ days: 2, wage: 200000, weekend: 25000, total: 225000, paid: 125000, unpaid: 100000 });
-    expect(siti).toMatchObject({ days: 1, wage: 80000, weekend: 0, dailyBonus: 10000, extra: 15000, total: 105000, paid: 0, unpaid: 105000 });
-    expect(r.totals).toMatchObject({ total: 330000, paid: 125000, unpaid: 205000, days: 3 });
-    const q = (await pool.query(`SELECT (SELECT COALESCE(sum(wage+weekend_bonus+daily_bonus),0) FROM attendance_days WHERE status='ACTIVE') + (SELECT COALESCE(sum(amount),0) FROM extra_job_bonuses WHERE status='ACTIVE') t`)).rows[0].t;
+    expect(budi).toMatchObject({ days: 2, halfDays: 1, wage: 200000, meal: 30000, weekend: 25000, total: 255000, paid: 145000, unpaid: 110000 });
+    expect(siti).toMatchObject({ days: 1, wage: 80000, meal: 0, weekend: 0, dailyBonus: 10000, extra: 15000, total: 105000, paid: 0, unpaid: 105000 });
+    expect(r.totals).toMatchObject({ total: 360000, paid: 145000, unpaid: 215000, days: 3, halfDays: 1, meal: 30000 });
+    const q = (await pool.query(`SELECT (SELECT COALESCE(sum(wage+meal_allowance*meal_count+daily_bonus),0) FROM attendance_days WHERE status='ACTIVE') + (SELECT COALESCE(sum(amount),0) FROM extra_job_bonuses WHERE status='ACTIVE') t`)).rows[0].t;
     expect(r.totals.total).toBe(Number(q));
     expect(Object.keys(budi).filter((k) => /overtime|lembur/i.test(k))).toEqual([]); // sesuai aturan: tidak ada uang lembur
     expect((await kasir.get(`/reports/payroll?from=${SAT}&to=${TUE}`)).status).toBe(403);

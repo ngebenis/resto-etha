@@ -27,24 +27,30 @@ const login = async (browser, user) => {
     await m.getByLabel('Nama karyawan').fill('Budi (contoh)');
     await m.getByLabel('Jabatan').fill('Pelayan');
     await m.getByLabel('Upah harian').fill('100000');
-    await m.getByLabel('Bonus Sabtu/Minggu').fill('25000');
+    await m.getByLabel('Uang makan per kali').fill('15000');
     await m.getByRole('button', { name: 'Tambah', exact: true }).click();
-    await m.getByText('Upah Rp100.000/hari · bonus Sabtu/Minggu Rp25.000/hari').waitFor();
-    log('karyawan ditambahkan: upah Rp100.000/hari, bonus Sabtu/Minggu Rp25.000');
+    await m.getByText('Upah Rp100.000/hari · uang makan Rp15.000/kali').waitFor();
+    log('karyawan ditambahkan: upah Rp100.000/hari, uang makan Rp15.000/kali');
     await m.screenshot({ path: `${shots}/pay-01-employees.png` });
 
     await m.getByRole('tab', { name: 'Absensi' }).click();
-    // Sabtu terakhir yang sudah lewat (bonus akhir pekan otomatis)
+    // Sabtu terakhir yang sudah lewat
     const d = new Date(); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 1) % 7 || 7)); const sat = d.toISOString().slice(0, 10);
     await m.getByLabel('Tanggal', { exact: true }).fill(sat);
-    await m.getByText('Akhir pekan — bonus Sabtu/Minggu berlaku').waitFor();
+    await m.getByText(/Akhir pekan — bonus sukarela/).waitFor();
     await m.getByLabel('Bonus harian Budi (contoh)').fill('10000');
     await m.getByLabel('Catatan bonus Budi (contoh)').fill('Menggantikan teman');
     await m.getByRole('button', { name: 'Hadir', exact: true }).click();
-    await m.getByText(/Hadir · Rp135\.000/).waitFor();
-    await m.getByText(/bonus akhir pekan Rp25\.000/).waitFor();
-    log('hadir Sabtu: 100.000 + bonus akhir pekan 25.000 + bonus harian 10.000 = Rp135.000 (tanpa lembur)');
+    await m.getByText(/Hadir · Rp140\.000/).waitFor();
+    log('hadir Sabtu hari penuh: upah 100.000 + makan 2x15.000 + bonus harian 10.000 = Rp140.000 (tanpa lembur, tanpa bonus otomatis)');
     await m.screenshot({ path: `${shots}/pay-02-attendance.png` });
+
+    await m.getByRole('tab', { name: 'Bonus Sabtu/Minggu' }).click();
+    await m.getByLabel('Tanggal', { exact: true }).fill(sat);
+    await m.getByLabel('Bonus akhir pekan Budi (contoh)').fill('20000');
+    await m.getByRole('button', { name: /Catat bonus \(1 orang\)/ }).click();
+    await m.getByText(/sudah dicatat Rp20\.000/).waitFor();
+    log('bonus Sabtu sukarela Rp20.000 dicatat manual');
 
     await m.getByRole('tab', { name: 'Bonus ekstra' }).click();
     await m.getByLabel('Karyawan', { exact: true }).selectOption({ label: 'Budi (contoh)' });
@@ -55,13 +61,13 @@ const login = async (browser, user) => {
     log('bonus pekerjaan ekstra Rp30.000 dicatat');
 
     await m.getByRole('tab', { name: 'Bayar upah' }).click();
-    await m.getByText('Rp165.000').first().waitFor();
+    await m.getByText('Rp190.000').first().waitFor();
     await m.screenshot({ path: `${shots}/pay-03-due.png` });
     m.once('dialog', (x) => x.accept());
     await m.getByRole('button', { name: 'Bayar', exact: true }).click();
     await m.getByText('Tidak ada upah yang belum dibayar').waitFor();
     await m.getByText(/sumber lain/).waitFor();
-    log('dibayar Rp165.000 (sumber lain); daftar belum dibayar kosong, riwayat tercatat');
+    log('dibayar Rp190.000 (sumber lain); daftar belum dibayar kosong, riwayat tercatat');
     await m.getByRole('button', { name: 'Tutup', exact: true }).last().click();
 
     await m.getByRole('button', { name: 'Laporan', exact: true }).click();
