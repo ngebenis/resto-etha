@@ -151,6 +151,7 @@ export interface CashSession {
   cashIn: number;
   /** Tunai dari laci yang dibayarkan ke penitip (mis. penjual krupuk). */
   cashConsignment: number;
+  cashOut: number;
   expectedCash: number;
 }
 export interface KitchenTicketItem {

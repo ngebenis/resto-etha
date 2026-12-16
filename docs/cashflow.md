@@ -34,6 +34,11 @@ Anda memasukkan **tanggal dan saldo akhir menurut mutasi bank**. Server menghitu
 
 Cash-in juga bisa dicatat dan dibatalkan (alasan wajib; hanya selama shift terbuka dan kas tidak jadi negatif) dari **POS**: tombol **Cash-in** (muncul bila shift terbuka dan user punya `cash.movement`; memilih rekening butuh `bank.view`). Di admin tetap tersedia di tab Kas & Bank.
 
+## Setor tunai, penarikan owner, dan batas nominal (migrasi 0017)
+- **Setor tunai ke rekening** (POS: Cash-in → "Uang keluar laci", `POST /cash/outs` jenis `BANK_DEPOSIT`): mengurangi kas laci dan menambah saldo rekening (mutasi `CASH_DEPOSIT`) dalam satu transaksi. Butuh shift terbuka dan kas cukup (`INSUFFICIENT_CASH`). Dibatalkan hanya lewat catatan uang keluar (bukan lewat mutasi bank, `USE_CASH_OUT`) dan hanya selama shift terbuka.
+- **Penarikan owner dari laci** (`OWNER_WITHDRAWAL`): uang keluar laci yang dibawa owner. Bukan biaya, bukan gaji, dan tidak masuk laporan Pengeluaran; tampil di Arus kas laci dan kolom "Setor/tarik owner" laporan Shift. **Penarikan owner dari rekening** dicatat di admin (Kas & Bank → mutasi, jenis "Penarikan owner").
+- **Batas nominal** (admin: Kas & Bank → "Batas nominal", izin `cash.approve`, API `GET/POST /cash/settings`): default **tanpa batas**. Bila diisi, cash-in, setor tunai, dan penarikan owner di atas batas hanya bisa dicatat user dengan izin `cash.approve` (Owner/Manager); lainnya ditolak `APPROVAL_REQUIRED`. Belum ada antrean persetujuan: user berwenang mencatat sendiri. Pada database yang sudah berjalan, tambahkan izin `cash.approve` ke role lewat tab Role & izin.
+
 ## Titipan (krupuk, dll.) — `consignment_vendors`, `consignment_entries`
 Penjual lain menitipkan dagangan; pelanggan membayarnya lewat **QRIS restoran**, lalu owner membayar penjualnya **tunai dari laci**. Uang ini **bukan penjualan, bukan pajak/service, bukan biaya**.
 - Catatan `QRIS_RECEIVED`: QRIS yang masuk atas nama penitip. Wajib isi bukti (no. referensi/jam di aplikasi merchant): kasir memverifikasi dulu, bukan dari pengakuan pelanggan. Menambah saldo utang ke penitip; tidak menyentuh kas laci.

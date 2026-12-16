@@ -50,5 +50,13 @@ async function login(browser, user) {
     const acc2 = (await (await fetch(`${API}/bank/accounts`, { headers: { authorization: `Bearer ${tok}` } })).json()).data[0];
     assert.equal(acc2.bookBalance, 5000000);
     log('saldo rekening kembali Rp5.000.000');
+    await kasir.getByLabel('Rekening tujuan setor').selectOption({ label: 'BCA Operasional' });
+    await kasir.getByLabel('Nilai uang keluar (Rp)').fill('50000');
+    await kasir.getByLabel('Keterangan uang keluar').fill('Setor omzet');
+    await kasir.getByRole('button', { name: 'Simpan uang keluar' }).click();
+    await kasir.getByText('Uang keluar laci dicatat').waitFor();
+    const acc3 = (await (await fetch(`${API}/bank/accounts`, { headers: { authorization: `Bearer ${tok}` } })).json()).data[0];
+    assert.equal(acc3.bookBalance, 5050000);
+    log('setor tunai Rp50.000 ke rekening dari POS; saldo rekening Rp5.050.000');
   } finally { await browser.close(); }
 })().catch((e) => { console.error('GAGAL', e); process.exit(1); });

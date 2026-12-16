@@ -49,6 +49,7 @@ export function ShiftModal({ shift, onClose, onChanged }: { shift: CashSession |
         {shift.cashIn > 0 && <div className="flex justify-between"><dt>Uang masuk laci (ATM/modal)</dt><dd>+{formatRupiah(shift.cashIn)}</dd></div>}
         {shift.cashPayroll > 0 && <div className="flex justify-between"><dt>Upah harian dari laci</dt><dd>-{formatRupiah(shift.cashPayroll)}</dd></div>}
         {shift.cashConsignment > 0 && <div className="flex justify-between"><dt>Bayar titipan (mis. krupuk)</dt><dd>-{formatRupiah(shift.cashConsignment)}</dd></div>}
+        {shift.cashOut > 0 && <div className="flex justify-between"><dt>Setor ke bank / penarikan owner</dt><dd>-{formatRupiah(shift.cashOut)}</dd></div>}
         {shift.cashExpenses > 0 && <div className="flex justify-between"><dt>Pengeluaran dari laci</dt><dd>-{formatRupiah(shift.cashExpenses)}</dd></div>}
         {shift.cashRefunds > 0 && <div className="flex justify-between"><dt>Refund tunai</dt><dd>-{formatRupiah(shift.cashRefunds)}</dd></div>}
         <div className="flex justify-between font-bold"><dt>Seharusnya di laci</dt><dd>{formatRupiah(shift.expectedCash)}</dd></div>

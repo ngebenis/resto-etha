@@ -138,7 +138,7 @@ export function Reports() {
             <p className="mt-2 text-xs text-slate-500">{data.note}</p>
           </>}
           {tab === 'shifts' && <>
-            <Table rows={rows} foot={data.totals} cols={[['cashierName', 'Kasir'], ['closedAt', 'Ditutup', dt], ['opening', 'Awal', rp], ['cashSales', 'Penjualan tunai', rp], ['cashIn', 'Cash-in', rp], ['cashRefunds', 'Refund', rp], ['cashExpenses', 'Pengeluaran', rp], ['cashPayroll', 'Upah dari laci', rp], ['cashConsignment', 'Bayar titipan', rp], ['expected', 'Seharusnya', rp], ['counted', 'Dihitung', rp], ['difference', 'Selisih', rp], ['differenceReason', 'Alasan']]} />
+            <Table rows={rows} foot={data.totals} cols={[['cashierName', 'Kasir'], ['closedAt', 'Ditutup', dt], ['opening', 'Awal', rp], ['cashSales', 'Penjualan tunai', rp], ['cashIn', 'Cash-in', rp], ['cashRefunds', 'Refund', rp], ['cashExpenses', 'Pengeluaran', rp], ['cashPayroll', 'Upah dari laci', rp], ['cashConsignment', 'Bayar titipan', rp], ['cashOut', 'Setor/tarik owner', rp], ['expected', 'Seharusnya', rp], ['counted', 'Dihitung', rp], ['difference', 'Selisih', rp], ['differenceReason', 'Alasan']]} />
             {Number(data.openShifts) > 0 && <p className="mt-2 text-sm text-amber-800">{String(data.openShifts)} shift masih terbuka (belum masuk laporan ini).</p>}
           </>}
         </div>
@@ -198,11 +198,12 @@ function CashFlow({ d }: { d: Rep }) {
 }
 
 function BankReport({ d }: { d: Rep }) {
-  const rows = (d.rows ?? []) as Row[]; const qc = (d.qrisCheck ?? []) as Row[]; const ac = (d.atmCheck ?? []) as Row[];
+  const rows = (d.rows ?? []) as Row[]; const qc = (d.qrisCheck ?? []) as Row[]; const ac = (d.atmCheck ?? []) as Row[]; const dc = (d.depositCheck ?? []) as Row[];
   return (
     <div className="space-y-4">
       <Table rows={rows} foot={d.totals} cols={[['account', 'Rekening'], ['opening', 'Saldo awal', rp], ['qris', 'QRIS masuk', rp], ['otherIn', 'Masuk lain', rp], ['atm', 'Tarik ATM', rp], ['fee', 'Biaya bank', rp], ['otherOut', 'Keluar lain', rp], ['closing', 'Saldo akhir (buku)', rp], ['lastStatementDate', 'Cek bank'], ['lastDifference', 'Selisih cek', (v) => (v == null ? '—' : rp(v))]]} />
       <section><h3 className="font-semibold">Pembanding QRIS</h3><Table rows={qc} cols={[['label', 'Keterangan'], ['amount', 'Nilai', rp]]} /></section>
+      <section><h3 className="font-semibold">Pembanding setor tunai ke rekening</h3><Table rows={dc} cols={[['label', 'Keterangan'], ['amount', 'Nilai', rp]]} /></section>
       <section><h3 className="font-semibold">Pembanding tarik tunai ATM</h3><Table rows={ac} cols={[['label', 'Keterangan'], ['amount', 'Nilai', rp]]} /></section>
       <p className="text-xs text-slate-500">{String(d.note ?? '')}</p>
     </div>

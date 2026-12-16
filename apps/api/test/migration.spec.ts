@@ -24,7 +24,7 @@ afterAll(async () => {
 
 describe('migrasi & constraint pada database kosong', () => {
   it('up -> seed (dua kali, idempotent) -> down -> up', async () => {
-    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds', '0003_sync', '0004_printing', '0005_inventory', '0006_expenses', '0007_payroll', '0008_payroll_meals', '0009_split_merge', '0010_recipes', '0011_bluetooth_printers', '0012_printer_columns', '0013_cashflow_bank', '0014_non_cash_costs', '0015_consignment', '0016_expense_groups']);
+    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds', '0003_sync', '0004_printing', '0005_inventory', '0006_expenses', '0007_payroll', '0008_payroll_meals', '0009_split_merge', '0010_recipes', '0011_bluetooth_printers', '0012_printer_columns', '0013_cashflow_bank', '0014_non_cash_costs', '0015_consignment', '0016_expense_groups', '0017_cash_out_bank_import']);
     expect(await migrateUp(pool)).toEqual([]);
     await seed(pool, cfg);
     await seed(pool, cfg);
@@ -32,6 +32,7 @@ describe('migrasi & constraint pada database kosong', () => {
     expect((await pool.query('SELECT count(*)::int n FROM roles')).rows[0].n).toBe(7);
     expect((await pool.query('SELECT count(*)::int n FROM units_of_measure')).rows[0].n).toBe(5);
     expect((await pool.query('SELECT count(*)::int n FROM users')).rows[0].n).toBe(4);
+    expect(await migrateDown(pool)).toBe('0017_cash_out_bank_import');
     expect(await migrateDown(pool)).toBe('0016_expense_groups');
     expect(await migrateDown(pool)).toBe('0015_consignment');
     expect(await migrateDown(pool)).toBe('0014_non_cash_costs');
@@ -56,7 +57,7 @@ describe('migrasi & constraint pada database kosong', () => {
     expect((await pool.query(`SELECT count(*)::int n FROM information_schema.tables WHERE table_name='refunds'`)).rows[0].n).toBe(0);
     expect(await migrateDown(pool)).toBe('0001_init');
     expect((await pool.query(`SELECT count(*)::int n FROM information_schema.tables WHERE table_schema='public' AND table_name <> 'schema_migrations'`)).rows[0].n).toBe(0);
-    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds', '0003_sync', '0004_printing', '0005_inventory', '0006_expenses', '0007_payroll', '0008_payroll_meals', '0009_split_merge', '0010_recipes', '0011_bluetooth_printers', '0012_printer_columns', '0013_cashflow_bank', '0014_non_cash_costs', '0015_consignment', '0016_expense_groups']);
+    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds', '0003_sync', '0004_printing', '0005_inventory', '0006_expenses', '0007_payroll', '0008_payroll_meals', '0009_split_merge', '0010_recipes', '0011_bluetooth_printers', '0012_printer_columns', '0013_cashflow_bank', '0014_non_cash_costs', '0015_consignment', '0016_expense_groups', '0017_cash_out_bank_import']);
     await seed(pool, cfg);
   });
 

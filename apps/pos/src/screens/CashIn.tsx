@@ -5,7 +5,9 @@ import { useApp } from '../lib/store';
 import { Modal, TextPrompt } from '../lib/ui';
 
 interface Account { id: string; name: string; isActive: boolean; bookBalance: number }
+interface CashOut { id: string; cashSessionId: string; kind: 'BANK_DEPOSIT' | 'OWNER_WITHDRAWAL'; amount: number; description: string; status: string; bankAccountName: string | null }
 interface Movement { cashSessionId: string; createdByName: string; id: string; kind: string; amount: number; description: string; status: string; bankAccountName: string | null; createdAt: string }
+const OUT_KIND: Record<string, string> = { BANK_DEPOSIT: 'Setor ke rekening', OWNER_WITHDRAWAL: 'Penarikan owner' };
 const KIND: Record<string, string> = { ATM_WITHDRAWAL: 'Tarik tunai ATM', OWNER_CAPITAL: 'Modal dari owner', OTHER_IN: 'Uang masuk lainnya' };
 
 /** Uang masuk ke laci di luar penjualan (mis. tarik ATM untuk gaji/belanja cash). Bukan penjualan. */
@@ -16,10 +18,13 @@ export function CashInModal({ shiftId, onClose }: { shiftId: string; onClose: ()
   const [f, setF] = useState({ kind: 'ATM_WITHDRAWAL', accountId: '', amount: '', description: '' });
   const [busy, setBusy] = useState(false);
   const [voidId, setVoidId] = useState<string | null>(null);
+  const [outs, setOuts] = useState<CashOut[]>([]);
+  const [o, setO] = useState({ kind: 'BANK_DEPOSIT', accountId: '', amount: '', description: '' });
+  const [voidOutId, setVoidOutId] = useState<string | null>(null);
   const load = useCallback(async () => {
     try {
-      const [m, a] = await Promise.all([api.get<Movement[]>('/cash/movements'), can('bank.view') ? api.get<Account[]>('/bank/accounts') : Promise.resolve([] as Account[])]);
-      setMoves(m); setAccounts(a.filter((x) => x.isActive));
+      const [m, a, ou] = await Promise.all([api.get<Movement[]>('/cash/movements'), can('bank.view') ? api.get<Account[]>('/bank/accounts') : Promise.resolve([] as Account[]), api.get<CashOut[]>(`/cash/outs?sessionId=${shiftId}`)]);
+      setOuts(ou); setMoves(m); setAccounts(a.filter((x) => x.isActive));
     } catch (e) { fail(e); }
   }, [shiftId, can, fail]);
   useEffect(() => { void load(); }, [load, tick]);
@@ -35,7 +40,7 @@ export function CashInModal({ shiftId, onClose }: { shiftId: string; onClose: ()
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
   return (
-    <Modal title="Uang masuk laci (cash-in)" onClose={onClose} wide>
+    <Modal title="Uang masuk / keluar laci" onClose={onClose} wide>
       <p className="mb-3 rounded-lg bg-amber-50 p-2 text-sm text-amber-900">Cash-in menambah uang di laci shift ini, <strong>bukan penjualan</strong>. Tarik ATM otomatis mengurangi saldo rekening di buku bank.</p>
       <fieldset className="mb-4 grid grid-cols-2 gap-2 rounded-xl border border-slate-200 p-3">
         <legend className="px-1 text-sm font-semibold">Catat uang masuk</legend>
@@ -52,6 +57,27 @@ export function CashInModal({ shiftId, onClose }: { shiftId: string; onClose: ()
         {atm && acc && <p className="col-span-2 text-sm text-slate-600">Saldo buku rekening: {formatRupiah(acc.bookBalance)}</p>}
         <button className="btn btn-primary col-span-2" disabled={!valid || busy} onClick={submit}>{busy ? 'Menyimpan…' : 'Simpan cash-in'}</button>
       </fieldset>
+      <fieldset className="mb-4 grid grid-cols-2 gap-2 rounded-xl border border-slate-200 p-3">
+        <legend className="px-1 text-sm font-semibold">Uang keluar laci (setor / penarikan owner)</legend>
+        <select aria-label="Jenis uang keluar" className="rounded-lg border border-slate-300 p-2" value={o.kind} onChange={(e) => setO({ ...o, kind: e.target.value })}>
+          {Object.entries(OUT_KIND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
+        {o.kind === 'BANK_DEPOSIT'
+          ? <select aria-label="Rekening tujuan setor" className="rounded-lg border border-slate-300 p-2" value={o.accountId} onChange={(e) => setO({ ...o, accountId: e.target.value })}>
+              <option value="">{accounts.length ? 'Pilih rekening…' : 'Belum ada rekening'}</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          : <span className="self-center text-sm text-slate-500">Uang dibawa owner, bukan biaya</span>}
+        <input aria-label="Nilai uang keluar (Rp)" className="rounded-lg border border-slate-300 p-2" placeholder="Nilai (Rp)" inputMode="numeric" value={o.amount ? new Intl.NumberFormat('id-ID').format(Number(o.amount.replace(/\D/g, ''))) : ''} onChange={(e) => setO({ ...o, amount: e.target.value })} />
+        <input aria-label="Keterangan uang keluar" className="rounded-lg border border-slate-300 p-2" placeholder="Keterangan" value={o.description} onChange={(e) => setO({ ...o, description: e.target.value })} />
+        <button className="btn btn-primary col-span-2" disabled={busy || Number(o.amount.replace(/\D/g, '')) <= 0 || o.description.trim().length < 3 || (o.kind === 'BANK_DEPOSIT' && !o.accountId)} onClick={async () => {
+          setBusy(true);
+          try { await api.post('/cash/outs', { id: uuid(), cashSessionId: shiftId, kind: o.kind, amount: Number(o.amount.replace(/\D/g, '')), description: o.description.trim(), ...(o.kind === 'BANK_DEPOSIT' ? { bankAccountId: o.accountId } : {}) }); notify('Uang keluar laci dicatat'); setO({ ...o, amount: '', description: '' }); await load(); } catch (e) { fail(e); } finally { setBusy(false); }
+        }}>Simpan uang keluar</button>
+        <ul className="col-span-2 space-y-1 text-sm">
+          {outs.map((x) => <li key={x.id} className={`flex justify-between rounded-lg border p-2 ${x.status === 'VOIDED' ? 'text-slate-400 line-through' : ''}`}><span>{OUT_KIND[x.kind]} · {x.description}{x.bankAccountName ? ` (${x.bankAccountName})` : ''}</span>
+            <span className="flex items-center gap-2">-{formatRupiah(x.amount)}{x.status === 'POSTED' && <button className="btn btn-ghost !min-h-9 text-sm" onClick={() => setVoidOutId(x.id)}>Batalkan</button>}</span></li>)}
+        </ul>
+      </fieldset>
       <h3 className="mb-1 font-semibold">Cash-in shift ini</h3>
       <ul className="space-y-1 text-sm">
         {moves.filter((m) => m.cashSessionId === shiftId).map((m) => <li key={m.id} className={`flex justify-between rounded-lg border p-2 ${m.status === 'VOIDED' ? 'text-slate-400 line-through' : ''}`}><span>{KIND[m.kind] ?? m.kind} · {m.description}{m.bankAccountName ? ` (${m.bankAccountName})` : ''}</span><span className="flex items-center gap-2">{formatRupiah(m.amount)}{m.status === 'POSTED' && <button className="btn btn-ghost !min-h-9 text-sm" onClick={() => setVoidId(m.id)}>Batalkan</button>}</span></li>)}
@@ -63,6 +89,12 @@ export function CashInModal({ shiftId, onClose }: { shiftId: string; onClose: ()
           {moves.filter((m) => m.cashSessionId !== shiftId).slice(0, 30).map((m) => <li key={m.id} className={`flex justify-between rounded-lg border p-2 ${m.status === 'VOIDED' ? 'text-slate-400 line-through' : ''}`}>
             <span>{new Date(m.createdAt).toLocaleDateString('id-ID', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short' })} · {KIND[m.kind] ?? m.kind} · {m.description} · {m.createdByName}</span><span>{formatRupiah(m.amount)}</span></li>)}
         </ul></>}
+      {voidOutId && (
+        <TextPrompt title="Batalkan uang keluar" label="Alasan pembatalan (uang kembali ke laci; setor dibatalkan di rekening)" confirmText="Batalkan" onClose={() => setVoidOutId(null)}
+          onSubmit={async (reason) => {
+            try { await api.post(`/cash/outs/${voidOutId}/void`, { reason }); notify('Uang keluar dibatalkan'); setVoidOutId(null); await load(); } catch (e) { fail(e); }
+          }} />
+      )}
       {voidId && (
         <TextPrompt title="Batalkan cash-in" label="Alasan pembatalan (uang dikeluarkan lagi dari laci; tarik ATM dikembalikan ke saldo rekening)" confirmText="Batalkan cash-in" onClose={() => setVoidId(null)}
           onSubmit={async (reason) => {

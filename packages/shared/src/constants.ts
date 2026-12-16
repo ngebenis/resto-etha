@@ -54,6 +54,7 @@ export const PERMISSIONS = [
   'hr.manage',
   'payroll.pay',
   'cash.movement',
+  'cash.approve',
   'bank.view',
   'bank.manage',
   'consignment.record',

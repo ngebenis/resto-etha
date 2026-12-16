@@ -8,7 +8,7 @@ interface Account { id: string; name: string; bankName: string | null; accountHi
 interface Entry { id: string; accountName: string; date: string; kind: string; direction: 'IN' | 'OUT'; amount: number; description: string; reference: string | null; status: string; voidReason: string | null; cashMovementId: string | null }
 interface OpenSession { id: string; openedByName: string; openedAt: string; expectedCash: number }
 interface Movement { id: string; kind: string; amount: number; description: string; status: string; bankAccountName: string | null; createdAt: string; createdByName: string }
-const KIND: Record<string, string> = { QRIS_SETTLEMENT: 'QRIS masuk', TRANSFER_IN: 'Transfer masuk', OTHER_IN: 'Masuk lainnya', ATM_WITHDRAWAL: 'Tarik tunai ATM', BANK_FEE: 'Biaya bank', TRANSFER_OUT: 'Transfer keluar', OTHER_OUT: 'Keluar lainnya' };
+const KIND: Record<string, string> = { QRIS_SETTLEMENT: 'QRIS masuk', TRANSFER_IN: 'Transfer masuk', OTHER_IN: 'Masuk lainnya', ATM_WITHDRAWAL: 'Tarik tunai ATM', BANK_FEE: 'Biaya bank', TRANSFER_OUT: 'Transfer keluar', OTHER_OUT: 'Keluar lainnya', CASH_DEPOSIT: 'Setor tunai dari laci', OWNER_WITHDRAWAL: 'Penarikan owner' };
 const MKIND: Record<string, string> = { ATM_WITHDRAWAL: 'Tarik tunai ATM', OWNER_CAPITAL: 'Modal dari owner', OTHER_IN: 'Lainnya' };
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
 const digits = (s: string) => Number(s.replace(/[^\d-]/g, '')) || 0;
@@ -27,12 +27,25 @@ export function Bank() {
   const [rec, setRec] = useState<{ id: string; date: string; balance: string; note: string } | null>(null);
   const [mv, setMv] = useState({ sessionId: '', kind: 'ATM_WITHDRAWAL', accountId: '', amount: '', description: '' });
   const [result, setResult] = useState<string>('');
+  const [lim, reloadLim] = useLoad<{ limit: number | null }>('/cash/settings');
+  const [limIn, setLimIn] = useState('');
   const active = (accounts ?? []).filter((a) => a.isActive);
   const needNote = (r: NonNullable<typeof rec>) => { const a = (accounts ?? []).find((x) => x.id === r.id); return a && digits(r.balance) !== a.bookBalance; };
 
   return (
     <div className="space-y-6">
       <h2 className="text-xl font-bold">Kas & Bank</h2>
+
+      {can('cash.approve') && (
+        <section className="card p-3">
+          <h3 className="mb-1 font-semibold">Batas nominal cash-in dan uang keluar laci</h3>
+          <p className="mb-2 text-sm text-slate-600">Saat ini: {lim?.limit == null ? 'tanpa batas' : `${rp(lim.limit)} per catatan`}. Di atas batas, hanya user dengan izin <code>cash.approve</code> (Owner/Manager) yang boleh mencatat cash-in, setor tunai, dan penarikan owner dari laci.</p>
+          <div className="flex gap-2">
+            <input aria-label="Batas nominal (Rp)" className="inp" placeholder="Batas (Rp), kosong = tanpa batas" value={limIn} onChange={(e) => setLimIn(e.target.value)} />
+            <button className="btn btn-primary" onClick={async () => { if (await act(() => api.post('/cash/settings', { limit: limIn.trim() === '' ? null : digits(limIn) }), 'Batas disimpan')) { setLimIn(''); await reloadLim(); } }}>Simpan batas</button>
+          </div>
+        </section>
+      )}
 
       <section>
         <h3 className="mb-2 text-lg font-semibold">Rekening bank</h3>
@@ -86,7 +99,7 @@ export function Bank() {
         {manage && active.length > 0 && (
           <fieldset className="card mb-3 grid grid-cols-2 gap-2 p-3 md:grid-cols-6"><legend className="px-1 text-sm font-semibold">Catat mutasi (selain tarik ATM — tarik ATM dicatat lewat Uang masuk laci di bawah)</legend>
             <select className="inp" aria-label="Rekening mutasi" value={ent.accountId || active[0].id} onChange={(e) => setEnt({ ...ent, accountId: e.target.value })}>{active.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
-            <select className="inp" aria-label="Jenis mutasi" value={ent.kind} onChange={(e) => setEnt({ ...ent, kind: e.target.value })}>{['QRIS_SETTLEMENT', 'TRANSFER_IN', 'OTHER_IN', 'BANK_FEE', 'TRANSFER_OUT', 'OTHER_OUT'].map((k) => <option key={k} value={k}>{KIND[k]}</option>)}</select>
+            <select className="inp" aria-label="Jenis mutasi" value={ent.kind} onChange={(e) => setEnt({ ...ent, kind: e.target.value })}>{['QRIS_SETTLEMENT', 'TRANSFER_IN', 'OTHER_IN', 'BANK_FEE', 'TRANSFER_OUT', 'OTHER_OUT', 'OWNER_WITHDRAWAL'].map((k) => <option key={k} value={k}>{KIND[k]}</option>)}</select>
             <input className="inp" type="date" aria-label="Tanggal mutasi" value={ent.date} max={today()} onChange={(e) => setEnt({ ...ent, date: e.target.value })} />
             <input className="inp" aria-label="Nominal mutasi" placeholder="Nominal" inputMode="numeric" value={ent.amount} onChange={(e) => setEnt({ ...ent, amount: e.target.value })} />
             <input className="inp" aria-label="Keterangan mutasi" placeholder="Keterangan" value={ent.description} onChange={(e) => setEnt({ ...ent, description: e.target.value })} />

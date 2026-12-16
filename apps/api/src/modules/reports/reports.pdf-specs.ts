@@ -93,7 +93,7 @@ export function buildReportSpec(type: ReportPdfType, d: Data, meta: SpecMeta, op
       break;
     case 'shifts':
       title = 'Laporan Tutup Shift dan Selisih Kas';
-      sections.push({ cols: [t('cashierName', 'Kasir', 1.6), dtc('closedAt', 'Ditutup'), m('opening', 'Awal'), m('cashSales', 'Penj. tunai'), m('cashIn', 'Cash-in'), m('cashRefunds', 'Refund'), m('cashExpenses', 'Pengeluaran'), m('cashPayroll', 'Upah laci'), m('cashConsignment', 'Titipan'), m('expected', 'Seharusnya'), m('counted', 'Dihitung'), m('difference', 'Selisih'), t('differenceReason', 'Alasan', 2)], rows: rows(d.rows), totals: obj(d.totals) });
+      sections.push({ cols: [t('cashierName', 'Kasir', 1.6), dtc('closedAt', 'Ditutup'), m('opening', 'Awal'), m('cashSales', 'Penj. tunai'), m('cashIn', 'Cash-in'), m('cashRefunds', 'Refund'), m('cashExpenses', 'Pengeluaran'), m('cashPayroll', 'Upah laci'), m('cashConsignment', 'Titipan'), m('cashOut', 'Setor/tarik owner'), m('expected', 'Seharusnya'), m('counted', 'Dihitung'), m('difference', 'Selisih'), t('differenceReason', 'Alasan', 2)], rows: rows(d.rows), totals: obj(d.totals) });
       if (Number(d.openShifts) > 0) notes.push(`${d.openShifts} shift masih terbuka dan belum masuk laporan ini.`);
       break;
     case 'cashflow': {
@@ -117,6 +117,7 @@ export function buildReportSpec(type: ReportPdfType, d: Data, meta: SpecMeta, op
       title = 'Laporan Rekening Bank';
       sections.push({ cols: [t('account', 'Rekening', 1.6), m('opening', 'Saldo awal'), m('qris', 'QRIS masuk'), m('otherIn', 'Masuk lain'), m('atm', 'Tarik ATM'), m('fee', 'Biaya bank'), m('otherOut', 'Keluar lain'), m('closing', 'Saldo akhir (buku)'), dc('lastStatementDate', 'Tgl cek bank'), m('lastStatement', 'Saldo bank'), m('lastDifference', 'Selisih')], rows: rows(d.rows), totals: obj(d.totals) });
       sections.push({ title: 'Pembanding QRIS', cols: [t('label', 'Keterangan', 3), m('amount', 'Nilai')], rows: rows(d.qrisCheck) });
+      sections.push({ title: 'Pembanding setor tunai ke rekening', cols: [t('label', 'Keterangan', 3), m('amount', 'Nilai')], rows: rows(d.depositCheck) });
       sections.push({ title: 'Pembanding tarik tunai ATM', cols: [t('label', 'Keterangan', 3), m('amount', 'Nilai')], rows: rows(d.atmCheck) });
       if (d.note) notes.push(String(d.note));
       notes.push('Memuat data keuangan; batasi penyebarannya.');

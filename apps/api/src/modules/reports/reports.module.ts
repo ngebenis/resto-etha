@@ -176,6 +176,7 @@ export class ReportsService {
               COALESCE((SELECT sum(amount) FROM payroll_payouts WHERE cash_session_id=cs.id AND source='CASH_DRAWER' AND status='PAID'),0) AS "cashPayroll",
               COALESCE((SELECT sum(amount) FROM cash_movements WHERE cash_session_id=cs.id AND status='POSTED'),0) AS "cashIn",
               COALESCE((SELECT sum(amount) FROM consignment_entries WHERE cash_session_id=cs.id AND kind='CASH_PAID' AND status='POSTED'),0) AS "cashConsignment",
+              COALESCE((SELECT sum(amount) FROM cash_outs WHERE cash_session_id=cs.id AND status='POSTED'),0) AS "cashOut",
               cs.expected_cash AS expected, cs.counted_cash AS counted, cs.difference, cs.difference_reason AS "differenceReason"
          FROM cash_sessions cs CROSS JOIN s JOIN users u ON u.id=cs.opened_by
         WHERE cs.store_id=$1 AND cs.status='CLOSED' AND (cs.closed_at AT TIME ZONE s.tz)::date BETWEEN $2::date AND $3::date ORDER BY cs.closed_at`, [storeId, r.from, r.to])).rows as { difference: number; expected: number; counted: number }[];
@@ -216,11 +217,13 @@ export class ReportsService {
     const expRows = (await q(`${SESS} SELECT c.name AS category, COALESCE(sum(e.amount),0) AS amount, count(*)::int AS count FROM expenses e JOIN cs ON cs.id=e.cash_session_id JOIN expense_categories c ON c.id=e.category_id WHERE e.source='CASH_DRAWER' AND e.status='APPROVED' GROUP BY c.name ORDER BY amount DESC, c.name`)).rows as { category: string; amount: number; count: number }[];
     const payroll = await one(`SELECT COALESCE(sum(p.amount),0) AS v FROM payroll_payouts p JOIN cs ON cs.id=p.cash_session_id WHERE p.source='CASH_DRAWER' AND p.status='PAID'`);
     const consign = await one(`SELECT COALESCE(sum(e.amount),0) AS v FROM consignment_entries e JOIN cs ON cs.id=e.cash_session_id WHERE e.kind='CASH_PAID' AND e.status='POSTED'`);
+    const outRows = (await q(`${SESS} SELECT o.kind, COALESCE(sum(o.amount),0) AS amount FROM cash_outs o JOIN cs ON cs.id=o.cash_session_id WHERE o.status='POSTED' GROUP BY o.kind ORDER BY o.kind`)).rows as { kind: string; amount: number }[];
+    const cashOut = outRows.reduce((x, y) => x + Number(y.amount), 0);
     const counted = await one(`SELECT COALESCE(sum(counted_cash),0) AS v FROM cs`);
     const shifts = await one(`SELECT count(*) AS v FROM cs`);
     const cashIn = cashInRows.reduce((x, y) => x + Number(y.amount), 0);
     const expenses = expRows.reduce((x, y) => x + Number(y.amount), 0);
-    const expected = opening + cashSales + cashIn - refunds - expenses - payroll - consign;
+    const expected = opening + cashSales + cashIn - refunds - expenses - payroll - consign - cashOut;
     const summary = [
       { label: 'Saldo awal laci (semua shift)', amount: opening, group: 'Masuk' },
       { label: 'Omzet tunai', amount: cashSales, group: 'Masuk' },
@@ -229,13 +232,14 @@ export class ReportsService {
       ...expRows.map((x) => ({ label: `Pengeluaran: ${x.category}`, amount: Number(x.amount), group: 'Keluar' })),
       { label: 'Upah dibayar dari laci', amount: payroll, group: 'Keluar' },
       { label: 'Bayar titipan ke penitip (bukan biaya)', amount: consign, group: 'Keluar' },
+      ...outRows.map((x) => ({ label: `Uang keluar laci: ${x.kind === 'BANK_DEPOSIT' ? 'Setor ke rekening' : 'Penarikan owner'}`, amount: Number(x.amount), group: 'Keluar' })),
     ];
     const movements = (await q(`${SESS}
       SELECT (m.created_at AT TIME ZONE (SELECT tz FROM s))::date::text AS date, m.kind, m.amount, m.description, m.reference, ba.name AS "bankAccount", u.full_name AS "recordedBy"
         FROM cash_movements m JOIN cs ON cs.id=m.cash_session_id JOIN users u ON u.id=m.created_by LEFT JOIN bank_entries be ON be.id=m.bank_entry_id LEFT JOIN bank_accounts ba ON ba.id=be.bank_account_id
        WHERE m.status='POSTED' ORDER BY m.created_at`)).rows;
-    return { range: r, summary, movements, totals: { shifts, opening, cashSales, cashIn, refunds, expenses, payroll, consign, expected, counted, difference: counted - expected },
-      note: 'Hanya shift yang sudah ditutup pada periode. Saldo seharusnya = awal + omzet tunai + cash-in - refund - pengeluaran laci - upah laci - bayar titipan. Selisih = hitung fisik - seharusnya.' };
+    return { range: r, summary, movements, totals: { shifts, opening, cashSales, cashIn, refunds, expenses, payroll, consign, cashOut, expected, counted, difference: counted - expected },
+      note: 'Hanya shift yang sudah ditutup pada periode. Saldo seharusnya = awal + omzet tunai + cash-in - refund - pengeluaran laci - upah laci - bayar titipan - setor ke rekening - penarikan owner. Selisih = hitung fisik - seharusnya.' };
   }
 
   /** Buku rekening: saldo awal periode, mutasi per jenis, saldo akhir, rekonsiliasi terakhir, dan pembanding QRIS POS vs QRIS masuk rekening. */
@@ -267,9 +271,12 @@ export class ReportsService {
     const qrisBank = rows.reduce((x, y) => x + (y.qris as number), 0);
     const atmTotal = rows.reduce((x, y) => x + (y.atm as number), 0);
     const atmInDrawer = Number((await this.db.query(`WITH s AS (SELECT timezone AS tz FROM stores WHERE id=$1) SELECT COALESCE(sum(m.amount),0) AS v FROM cash_movements m, s WHERE m.store_id=$1 AND m.kind='ATM_WITHDRAWAL' AND m.status='POSTED' AND (m.created_at AT TIME ZONE s.tz)::date BETWEEN $2::date AND $3::date`, [storeId, r.from, r.to])).rows[0].v);
+    const depositBank = Number((await this.db.query(`SELECT COALESCE(sum(amount),0) AS v FROM bank_entries WHERE store_id=$1 AND kind='CASH_DEPOSIT' AND status='POSTED' AND entry_date BETWEEN $2::date AND $3::date`, [storeId, r.from, r.to])).rows[0].v);
+    const depositDrawer = Number((await this.db.query(`WITH s AS (SELECT timezone AS tz FROM stores WHERE id=$1) SELECT COALESCE(sum(o.amount),0) AS v FROM cash_outs o, s WHERE o.store_id=$1 AND o.kind='BANK_DEPOSIT' AND o.status='POSTED' AND (o.created_at AT TIME ZONE s.tz)::date BETWEEN $2::date AND $3::date`, [storeId, r.from, r.to])).rows[0].v);
     const sum = (k: string) => rows.reduce((x, y) => x + (y[k] as number), 0);
     return { range: r, rows,
       qrisCheck: [{ label: 'QRIS terverifikasi di POS (menurut tanggal pembayaran)', amount: posQris }, { label: 'QRIS titipan penitip, bukan penjualan (menurut tanggal catatan)', amount: consignQris }, { label: 'QRIS masuk rekening (menurut tanggal mutasi)', amount: qrisBank }, { label: 'Selisih (POS + titipan - rekening)', amount: posQris + consignQris - qrisBank }],
+      depositCheck: [{ label: 'Setor tunai dari laci tercatat masuk rekening', amount: depositBank }, { label: 'Setor tunai tercatat keluar laci', amount: depositDrawer }, { label: 'Selisih', amount: depositBank - depositDrawer }],
       atmCheck: [{ label: 'Tarik tunai ATM keluar dari rekening', amount: atmTotal }, { label: 'Tarik tunai ATM tercatat masuk laci', amount: atmInDrawer }, { label: 'Selisih', amount: atmTotal - atmInDrawer }],
       totals: { opening: sum('opening'), qris: sum('qris'), otherIn: sum('otherIn'), atm: sum('atm'), fee: sum('fee'), otherOut: sum('otherOut'), closing: sum('closing') },
       note: 'QRIS masuk rekening biasanya tertunda 1-2 hari dari pembayaran di POS, jadi selisih pada periode pendek wajar. Tarik ATM selalu tercatat bersamaan di rekening dan laci, sehingga selisihnya harus 0. Saldo akhir dihitung dari catatan aplikasi; cocokkan dengan saldo mutasi bank lewat menu Rekonsiliasi.' };
