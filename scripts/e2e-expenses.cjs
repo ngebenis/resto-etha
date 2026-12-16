@@ -38,6 +38,14 @@ async function login(browser, user) {
     await kasir.getByText('Bensin genset').waitFor();
     await kasir.getByText('Disetujui').first().waitFor();
     log('pengeluaran laci Rp20.000 (BBM) dicatat & langsung disetujui (batas belum diatur)');
+    await kasir.getByLabel('Jenis biaya').selectOption('EMPLOYEE_MEAL');
+    await kasir.getByLabel('Menu (opsional)').selectOption({ label: 'Nasi Putih (Rp5.000)' });
+    await kasir.getByLabel('Jumlah porsi').fill('8');
+    await kasir.getByLabel('Catatan biaya').fill('Makan malam karyawan');
+    await kasir.getByRole('button', { name: /Simpan biaya \(Rp40\.000\)/ }).click();
+    await kasir.locator('li').filter({ hasText: 'Makan malam karyawan' }).waitFor();
+    await kasir.getByText(/8 porsi · harga jual/).waitFor();
+    log('biaya makan malam karyawan 8 porsi = Rp40.000 (harga jual) tercatat tanpa mengurangi kas laci');
     await kasir.screenshot({ path: `${shots}/exp-01-expenses.png` });
     await kasir.getByRole('button', { name: 'Tutup', exact: true }).last().click();
 

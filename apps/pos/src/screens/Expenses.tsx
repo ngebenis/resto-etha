@@ -51,7 +51,7 @@ export function ExpensesModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Pengeluaran" onClose={onClose} wide>
       <p className="mb-3 rounded-lg bg-amber-50 p-2 text-sm text-amber-900">
-        Pengeluaran dari <strong>kas laci</strong> mengurangi uang yang seharusnya ada saat tutup shift. Pengeluaran sumber lain tidak memengaruhi kas shift. Kategori di bawah masih contoh.
+        Pengeluaran dari <strong>kas laci</strong> mengurangi uang yang seharusnya ada saat tutup shift. Pengeluaran sumber lain tidak memengaruhi kas shift.
         {limit === null ? ' Batas persetujuan belum diatur (semua langsung disetujui).' : ` Di atas ${formatRupiah(limit)} oleh non-penyetuju menunggu persetujuan.`}
       </p>
 
@@ -101,6 +101,8 @@ export function ExpensesModal({ onClose }: { onClose: () => void }) {
         ))}
       </ul>
 
+      <NonCashSection canVoid={canApprove} />
+
       {prompt?.id === 'limit' && (
         <TextPrompt title="Batas persetujuan" label="Nominal batas (Rp), atau ketik 'off' untuk tanpa batas" confirmText="Simpan" minLength={1} initial={limit === null ? 'off' : String(limit)} onClose={() => setPrompt(null)}
           onSubmit={async (v) => {
@@ -115,5 +117,62 @@ export function ExpensesModal({ onClose }: { onClose: () => void }) {
           onSubmit={async (reason) => { if (await act(() => api.post(`/expenses/${prompt.id}/${prompt.kind}`, { reason }), prompt.kind === 'reject' ? 'Pengeluaran ditolak' : 'Pengeluaran dibatalkan')) setPrompt(null); }} />
       )}
     </Modal>
+  );
+}
+
+interface NonCash { id: string; date: string; kind: string; description: string; quantity: number | null; amount: number; basis: string; status: string; voidReason: string | null; createdByName: string }
+const NC_KIND: Record<string, string> = { EMPLOYEE_MEAL: 'Makan malam karyawan', FREE_CHARGE: 'Makanan free charge', FOOD_WASTE: 'Bahan/makanan terbuang' };
+
+/** Biaya tanpa uang keluar, dicatat bernilai Rupiah. Tidak memengaruhi kas laci. */
+function NonCashSection({ canVoid }: { canVoid: boolean }) {
+  const { fail, notify, tick } = useApp();
+  const [items, setItems] = useState<NonCash[]>([]);
+  const [products, setProducts] = useState<{ id: string; name: string; price: number }[]>([]);
+  const [f, setF] = useState({ kind: 'EMPLOYEE_MEAL', description: '', productId: '', quantity: '1', amount: '' });
+  const [voidId, setVoidId] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    try {
+      const [n, c] = await Promise.all([api.get<NonCash[]>('/non-cash-costs'), api.get<{ products: { id: string; name: string; price: number }[] }>('/menu/catalog')]);
+      setItems(n); setProducts(c.products);
+    } catch (e) { fail(e); }
+  }, [fail]);
+  useEffect(() => { void load(); }, [load, tick]);
+  const qty = Math.max(1, Number(f.quantity.replace(/\D/g, '')) || 1);
+  const prod = products.find((p) => p.id === f.productId);
+  const manual = Number(f.amount.replace(/\D/g, ''));
+  const effective = manual > 0 ? manual : prod ? prod.price * qty : 0;
+  const valid = effective > 0 && f.description.trim().length >= 3;
+  const submit = async () => {
+    try {
+      await api.post('/non-cash-costs', { id: uuid(), kind: f.kind, description: f.description.trim(), quantity: qty, ...(f.productId ? { productId: f.productId } : {}), ...(manual > 0 ? { amount: manual } : {}) });
+      notify('Biaya tercatat'); setF({ ...f, description: '', productId: '', quantity: '1', amount: '' }); await load();
+    } catch (e) { fail(e); }
+  };
+  return (
+    <section className="mt-6 border-t border-slate-200 pt-4">
+      <h3 className="mb-1 text-lg font-bold">Biaya tanpa uang keluar</h3>
+      <p className="mb-3 rounded-lg bg-slate-50 p-2 text-sm text-slate-700">Makan malam karyawan, makanan free charge, dan bahan terbuang. Dicatat bernilai Rupiah, <strong>tidak mengurangi kas laci</strong> dan tidak masuk total pengeluaran uang; dilaporkan terpisah. Pilih menu untuk memakai <em>harga jual</em>, atau isi nominal sendiri.</p>
+      <fieldset className="mb-3 grid grid-cols-2 gap-2 rounded-xl border border-slate-200 p-3 md:grid-cols-3">
+        <legend className="px-1 text-sm font-semibold">Catat biaya</legend>
+        <select aria-label="Jenis biaya" className="rounded-lg border border-slate-300 p-2" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{Object.entries(NC_KIND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        <select aria-label="Menu (opsional)" className="rounded-lg border border-slate-300 p-2" value={f.productId} onChange={(e) => setF({ ...f, productId: e.target.value })}><option value="">Tanpa menu (isi nominal)</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name} ({formatRupiah(p.price)})</option>)}</select>
+        <input aria-label="Jumlah porsi" className="rounded-lg border border-slate-300 p-2" placeholder="Jumlah porsi" inputMode="numeric" value={f.quantity} onChange={(e) => setF({ ...f, quantity: e.target.value })} />
+        <input aria-label="Nilai biaya (Rp)" className="rounded-lg border border-slate-300 p-2" placeholder={prod ? `Kosong = ${formatRupiah(prod.price * qty)} (harga jual)` : 'Nominal (Rp)'} inputMode="numeric" value={f.amount ? new Intl.NumberFormat('id-ID').format(manual) : ''} onChange={(e) => setF({ ...f, amount: e.target.value })} />
+        <input aria-label="Catatan biaya" className="col-span-2 rounded-lg border border-slate-300 p-2 md:col-span-1" placeholder="Keterangan (min. 3 huruf)" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
+        <button className="btn btn-primary" disabled={!valid} onClick={submit}>Simpan biaya {effective > 0 ? `(${formatRupiah(effective)})` : ''}</button>
+      </fieldset>
+      <ul className="divide-y divide-slate-100">
+        {items.length === 0 && <li className="p-3 text-slate-500">Belum ada catatan.</li>}
+        {items.map((n) => (
+          <li key={n.id} className={`flex flex-wrap items-center gap-2 py-2 ${n.status === 'VOIDED' ? 'text-slate-400 line-through' : ''}`}>
+            <div className="mr-auto"><div className="font-semibold">{n.description}</div>
+              <div className="text-sm">{n.date} · {NC_KIND[n.kind]}{n.quantity ? ` · ${n.quantity} porsi` : ''} · {n.basis === 'SELLING_PRICE' ? 'harga jual' : 'nominal manual'} · oleh {n.createdByName}{n.voidReason && ` · batal: ${n.voidReason}`}</div></div>
+            <strong className="tabular-nums">{formatRupiah(n.amount)}</strong>
+            {canVoid && n.status === 'POSTED' && <button className="btn btn-ghost !min-h-9 !px-3 text-sm" onClick={() => setVoidId(n.id)}>Batalkan</button>}
+          </li>))}
+      </ul>
+      {voidId && <TextPrompt title="Batalkan catatan biaya" label="Alasan" confirmText="Batalkan" onClose={() => setVoidId(null)}
+        onSubmit={async (reason) => { try { await api.post(`/non-cash-costs/${voidId}/void`, { reason }); notify('Catatan dibatalkan'); setVoidId(null); await load(); } catch (e) { fail(e); } }} />}
+    </section>
   );
 }

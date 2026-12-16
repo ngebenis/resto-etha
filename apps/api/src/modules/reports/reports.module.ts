@@ -119,8 +119,12 @@ export class ReportsService {
          FROM expenses e JOIN expense_categories c ON c.id=e.category_id WHERE e.store_id=$1 AND e.status='APPROVED' AND e.expense_date BETWEEN $2::date AND $3::date GROUP BY c.name ORDER BY amount DESC, c.name`, [storeId, r.from, r.to])).rows;
     const other = (await this.db.query<{ status: string; count: number; amount: number }>(
       `SELECT status, count(*)::int AS count, sum(amount) AS amount FROM expenses WHERE store_id=$1 AND status IN ('PENDING_APPROVAL','VOIDED','REJECTED') AND expense_date BETWEEN $2::date AND $3::date GROUP BY status`, [storeId, r.from, r.to])).rows;
+    const nonCash = (await this.db.query(
+      `SELECT kind, count(*)::int AS count, COALESCE(sum(quantity),0)::int AS quantity, sum(amount) AS amount FROM non_cash_costs
+        WHERE store_id=$1 AND status='POSTED' AND cost_date BETWEEN $2::date AND $3::date GROUP BY kind ORDER BY kind`, [storeId, r.from, r.to])).rows as { kind: string; count: number; quantity: number; amount: number }[];
     return { range: r, rows, totals: { count: rows.reduce((s, x) => s + x.count, 0), amount: rows.reduce((s, x) => s + x.amount, 0), drawer: rows.reduce((s, x) => s + x.drawer, 0), other: rows.reduce((s, x) => s + x.other, 0) },
-      excluded: other, note: 'Hanya pengeluaran berstatus APPROVED yang dihitung.' };
+      nonCash, nonCashTotal: nonCash.reduce((s, x) => s + Number(x.amount), 0),
+      excluded: other, note: 'Hanya pengeluaran berstatus APPROVED yang dihitung. Biaya tanpa uang keluar (makan karyawan, free charge, bahan terbuang) dilaporkan terpisah dan TIDAK termasuk total ini.' };
   }
 
   /** Upah menurut TANGGAL KERJA (bukan tanggal bayar). Dibayar = item yang terhubung ke pembayaran PAID. Tidak ada lembur. */

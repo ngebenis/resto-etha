@@ -79,6 +79,7 @@ export function buildReportSpec(type: ReportPdfType, d: Data, meta: SpecMeta, op
     case 'expenses':
       title = 'Laporan Pengeluaran';
       sections.push({ cols: [t('category', 'Kategori', 2.4), i('count', 'Jumlah'), m('drawer', 'Dari laci'), m('other', 'Sumber lain'), m('amount', 'Total')], rows: rows(d.rows), totals: obj(d.totals) });
+      if (rows(d.nonCash).length) sections.push({ title: 'Biaya tanpa uang keluar (tidak masuk total di atas)', cols: [t('kind', 'Jenis', 2.4), i('count', 'Catatan'), i('quantity', 'Porsi/unit'), m('amount', 'Nilai')], rows: rows(d.nonCash).map((r) => ({ ...r, kind: ({ EMPLOYEE_MEAL: 'Makan karyawan', FREE_CHARGE: 'Makanan free charge', FOOD_WASTE: 'Bahan/makanan terbuang' } as Record<string, string>)[String(r.kind)] ?? r.kind })) });
       if (rows(d.excluded).length) sections.push({ title: 'Tidak dihitung', cols: [t('status', 'Status', 2), i('count', 'Jumlah'), m('amount', 'Nilai')], rows: rows(d.excluded) });
       if (d.note) notes.push(String(d.note));
       break;

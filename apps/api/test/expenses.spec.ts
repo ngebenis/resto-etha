@@ -22,7 +22,9 @@ describe('pengeluaran', () => {
     const r = await kasir.get('/expenses/categories');
     expect(r.status).toBe(200);
     expect(r.body.data.map((c: { name: string }) => c.name)).toEqual(expect.arrayContaining(['BBM', 'Live music']));
-    expect(r.body.data.every((c: { isSample: boolean }) => c.isSample)).toBe(true);
+    const byName = (n: string) => r.body.data.find((c: { name: string }) => c.name === n);
+    expect(byName('BBM').isSample).toBe(true);
+    expect(byName('Gaji satpam').isSample).toBe(false); // kategori nyata dari owner
     expect((await kasir.post('/expenses/categories', { name: 'Parkir' })).status).toBe(403);
     expect((await mgr.post('/expenses/categories', { name: 'Parkir' })).status).toBe(200);
     expect((await mgr.post('/expenses/categories', { name: 'parkir' })).status).toBe(409);

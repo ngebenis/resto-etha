@@ -104,6 +104,10 @@ export function Reports() {
           {tab === 'voids' && <Voids d={data} />}
           {tab === 'expenses' && <>
             <Table rows={rows} foot={data.totals} cols={[['category', 'Kategori'], ['count', 'Jumlah'], ['drawer', 'Dari laci', rp], ['other', 'Sumber lain', rp], ['amount', 'Total', rp]]} />
+            {((data.nonCash ?? []) as Row[]).length > 0 && <>
+              <h3 className="mb-1 mt-4 font-semibold">Biaya tanpa uang keluar <span className="text-sm font-normal text-slate-500">(tidak masuk total di atas)</span></h3>
+              <Table rows={(data.nonCash ?? []) as Row[]} cols={[['kind', 'Jenis', (v) => ({ EMPLOYEE_MEAL: 'Makan karyawan', FREE_CHARGE: 'Makanan free charge', FOOD_WASTE: 'Bahan/makanan terbuang' } as Record<string, string>)[String(v)] ?? String(v)], ['count', 'Catatan'], ['quantity', 'Porsi/unit'], ['amount', 'Nilai', rp]]} />
+            </>}
             <p className="mt-2 text-xs text-slate-500">{data.note}</p>
           </>}
           {tab === 'payroll' && <>
