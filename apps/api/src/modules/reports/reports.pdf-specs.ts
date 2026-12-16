@@ -1,4 +1,3 @@
-import { formatRupiah } from '@resto/shared';
 import { PdfCol, PdfRow, PdfSection, PdfSpec } from './reports.pdf';
 
 export const REPORT_PDF_TYPES = ['dashboard', 'sales', 'products', 'payments', 'cashiers', 'voids', 'expenses', 'payroll', 'shifts', 'purchasing', 'inventory'] as const;
@@ -31,13 +30,14 @@ export function buildReportSpec(type: ReportPdfType, d: Data, meta: SpecMeta, op
       title = 'Ringkasan Harian';
       const s = obj(d.sales); const l = obj(d.live); const e = obj(d.expenses);
       per = `Tanggal ${fmtDate(String(d.date))}`;
+      const mr = (label: string, v: unknown): PdfRow => ({ label, value: v, value$t: 'money' });
+      const ir = (label: string, v: unknown): PdfRow => ({ label, value: v, value$t: 'int' });
       sections.push({ title: 'Ringkasan', cols: [t('label', 'Keterangan', 3), t('value', 'Nilai', 2)], rows: [
-        { label: 'Order lunas', value: String(s.orders) }, { label: 'Kotor', value: money(s.gross) }, { label: 'Diskon', value: money(s.discount) },
-        { label: 'Service', value: money(s.service) }, { label: 'Pajak', value: money(s.tax) }, { label: 'Total ditagih', value: money(s.total) },
-        { label: 'Refund', value: money(s.refunds) }, { label: 'Penjualan bersih', value: money(s.net) }, { label: 'Rata-rata per order', value: money(s.averageTicket) },
-        { label: 'Pengeluaran disetujui', value: `${money(e.total)} (${e.count} catatan)` },
-        { label: 'Order aktif', value: String(l.activeOrders) }, { label: 'Meja terisi', value: `${l.tablesOccupied} dari ${l.tablesTotal}` },
-        { label: 'Pengeluaran menunggu persetujuan', value: String(l.pendingExpenseApprovals) }, { label: 'Bahan di bawah stok minimum', value: String(l.lowStockItems) },
+        ir('Order lunas', s.orders), mr('Kotor', s.gross), mr('Diskon', s.discount), mr('Service', s.service), mr('Pajak', s.tax), mr('Total ditagih', s.total),
+        mr('Refund', s.refunds), mr('Penjualan bersih', s.net), mr('Rata-rata per order', s.averageTicket),
+        mr('Pengeluaran disetujui', e.total), ir('Jumlah catatan pengeluaran disetujui', e.count),
+        ir('Order aktif', l.activeOrders), ir('Meja terisi', l.tablesOccupied), ir('Total meja aktif', l.tablesTotal),
+        ir('Pengeluaran menunggu persetujuan', l.pendingExpenseApprovals), ir('Bahan di bawah stok minimum', l.lowStockItems),
       ] });
       sections.push({ title: 'Metode pembayaran', cols: [{ key: 'method', header: 'Metode', type: 'method' }, i('count', 'Transaksi'), m('amount', 'Diterima'), m('refunds', 'Refund'), m('net', 'Bersih')], rows: rows(d.payments) });
       break;
@@ -69,7 +69,7 @@ export function buildReportSpec(type: ReportPdfType, d: Data, meta: SpecMeta, op
       title = 'Laporan Pembatalan dan Refund';
       const tot = obj(d.totals);
       sections.push({ title: 'Ringkasan', cols: [t('label', 'Keterangan', 3), t('value', 'Nilai', 2)], rows: [
-        { label: 'Order dibatalkan', value: String(tot.cancelledOrders) }, { label: 'Item dibatalkan', value: String(tot.cancelledItems) }, { label: 'Jumlah refund', value: String(tot.refunds) }, { label: 'Nilai refund', value: money(tot.refundAmount) }] });
+        { label: 'Order dibatalkan', value: tot.cancelledOrders, value$t: 'int' }, { label: 'Item dibatalkan', value: tot.cancelledItems, value$t: 'int' }, { label: 'Jumlah refund', value: tot.refunds, value$t: 'int' }, { label: 'Nilai refund', value: tot.refundAmount, value$t: 'money' }] });
       sections.push({ title: 'Order dibatalkan', cols: [t('orderNo', 'No.'), i('tableNumber', 'Meja'), dtc('at', 'Waktu'), t('reason', 'Alasan', 2.4), t('byName', 'Oleh')], rows: rows(d.cancelledOrders) });
       sections.push({ title: 'Item dibatalkan', cols: [t('orderNo', 'Order'), t('name', 'Item', 2), i('quantity', 'Qty'), m('value', 'Nilai'), t('reason', 'Alasan', 2), t('byName', 'Oleh'), dtc('at', 'Waktu')], rows: rows(d.cancelledItems) });
       sections.push({ title: 'Refund', cols: [t('orderNo', 'Order'), { key: 'method', header: 'Metode', type: 'method' }, m('amount', 'Nilai'), t('reason', 'Alasan', 2), t('byName', 'Oleh'), dtc('at', 'Waktu')], rows: rows(d.refunds) });
@@ -109,4 +109,3 @@ export function buildReportSpec(type: ReportPdfType, d: Data, meta: SpecMeta, op
   return { ...base, title, period: per, sections, notes };
 }
 
-function money(v: unknown) { return formatRupiah(Number(v ?? 0)); }

@@ -49,7 +49,7 @@ export function Reports() {
   const [by, setBy] = useState<'product' | 'category'>('product');
   const [data, setData] = useState<Rep | null>(null);
   const [loading, setLoading] = useState(false);
-  const [exporting, setExporting] = useState(false);
+  const [exporting, setExporting] = useState<'pdf' | 'xlsx' | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -60,13 +60,14 @@ export function Reports() {
   }, [tab, from, to, by, fail]);
   useEffect(() => { void load(); }, [load]);
 
-  const exportPdf = async () => {
-    setExporting(true);
+  const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const exportFile = async (fmt: 'pdf' | 'xlsx') => {
+    setExporting(fmt);
     try {
       const q = tab === 'dashboard' ? `?date=${to}` : `?from=${from}&to=${to}${tab === 'products' ? `&by=${by}` : ''}`;
-      const r = await api.get<{ filename: string; dataBase64: string }>(`/reports/${tab}/pdf${q}`);
-      saveBase64(r.filename, r.dataBase64);
-    } catch (e) { fail(e); } finally { setExporting(false); }
+      const r = await api.get<{ filename: string; dataBase64: string }>(`/reports/${tab}/${fmt}${q}`);
+      saveBase64(r.filename, r.dataBase64, fmt === 'pdf' ? 'application/pdf' : XLSX_MIME);
+    } catch (e) { fail(e); } finally { setExporting(null); }
   };
 
   const rows = (data?.rows ?? []) as Row[];
@@ -81,7 +82,10 @@ export function Reports() {
         <input id="rp-to" type="date" className="inp" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} />
         {tab === 'products' && <select aria-label="Kelompokkan" className="inp" value={by} onChange={(e) => setBy(e.target.value as 'product' | 'category')}><option value="product">Per produk</option><option value="category">Per kategori</option></select>}
         {loading && <span className="text-slate-500">Memuat…</span>}
-        <button className="btn btn-ghost !min-h-10 ml-auto" disabled={loading || exporting || !data} onClick={exportPdf}>{exporting ? 'Membuat PDF…' : 'Unduh PDF'}</button>
+        <span className="ml-auto flex gap-2">
+          <button className="btn btn-ghost !min-h-10" disabled={loading || !!exporting || !data} onClick={() => void exportFile('xlsx')}>{exporting === 'xlsx' ? 'Membuat Excel…' : 'Unduh Excel'}</button>
+          <button className="btn btn-ghost !min-h-10" disabled={loading || !!exporting || !data} onClick={() => void exportFile('pdf')}>{exporting === 'pdf' ? 'Membuat PDF…' : 'Unduh PDF'}</button>
+        </span>
       </div>
       <p className="mb-3 rounded-lg bg-slate-50 p-2 text-xs text-slate-600">
         Penjualan dihitung menurut tanggal order <strong>dibayar</strong> (zona waktu toko). Bersih = total ditagih − refund. Angka ini <strong>bukan laba</strong> (HPP/stok terpakai belum dihitung).

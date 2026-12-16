@@ -48,6 +48,11 @@ async function call(t, method, path, body) {
       const txt = require('node:child_process').spawnSync('pdftotext', ['-layout', file, '-'], { encoding: 'utf8' });
       if (!txt.error) { assert.match(txt.stdout, /Laporan Penjualan/); assert.match(txt.stdout, /Rp50\.000/); }
       log('Unduh PDF penjualan: berkas PDF valid' + (txt.error ? '' : ', memuat judul dan total Rp50.000'));
+      const [dx] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Unduh Excel' }).click()]);
+      assert.match(dx.suggestedFilename(), /^laporan-sales-.*\.xlsx$/);
+      const xf = `${shots}/laporan-penjualan.xlsx`; await dx.saveAs(xf);
+      assert.equal(require('node:fs').readFileSync(xf).subarray(0, 2).toString(), 'PK');
+      log('Unduh Excel penjualan: berkas xlsx valid (zip)');
     }
     await page.getByRole('tab', { name: 'Produk', exact: true }).click();
     await page.getByRole('cell', { name: 'Cumi Saus Padang' }).waitFor();

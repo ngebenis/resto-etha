@@ -7,7 +7,9 @@ import { formatRupiah, toPrintable } from '@resto/shared';
  */
 export type ColType = 'text' | 'int' | 'money' | 'date' | 'datetime' | 'method' | 'bool';
 export interface PdfCol { key: string; header: string; type?: ColType; weight?: number }
+/** Baris boleh menimpa tipe kolom per sel lewat kunci `<kolom>$t` (mis. `value$t: 'money'`), untuk tabel Keterangan/Nilai bertipe campur. */
 export type PdfRow = Record<string, unknown>;
+export const cellType = (r: PdfRow, c: PdfCol): ColType | undefined => (r[`${c.key}$t`] as ColType | undefined) ?? c.type;
 export interface PdfSection { title?: string; cols: PdfCol[]; rows: PdfRow[]; totals?: PdfRow; emptyText?: string }
 export interface PdfSpec {
   title: string; storeName: string; period: string; generatedAt: string; generatedBy: string;
@@ -104,11 +106,11 @@ export function renderPdf(spec: PdfSpec, opt: RenderOptions = {}): Promise<Buffe
     ensure(rowH * 3); header();
     for (const r of sec.rows) {
       // Kolom teks boleh membungkus (maks. 3 baris) agar alasan/catatan tidak terpotong; kolom angka satu baris.
-      const cells = sec.cols.map((c, ci) => { const v = formatCell(r[c.key], c.type, spec.tz); return (c.type ?? 'text') === 'text' ? wrap(v, widths[ci] - 4) : [v]; });
+      const cells = sec.cols.map((c, ci) => { const ty = cellType(r, c); const v = formatCell(r[c.key], ty, spec.tz); return (ty ?? 'text') === 'text' ? wrap(v, widths[ci] - 4) : [v]; });
       const lines = Math.max(1, ...cells.map((c) => c.length));
       const h = lines === 1 ? rowH : lines * 10 + 4;
       ensure(h, header);
-      cells.forEach((ls, ci) => ls.forEach((ln, li) => text(ln, xs[ci] + 2, y + 2 + li * 10, { width: widths[ci] - 4, align: isNum(sec.cols[ci].type) ? 'right' : 'left' })));
+      cells.forEach((ls, ci) => ls.forEach((ln, li) => text(ln, xs[ci] + 2, y + 2 + li * 10, { width: widths[ci] - 4, align: isNum(cellType(r, sec.cols[ci])) ? 'right' : 'left' })));
       doc.moveTo(M, y + h - 1).lineTo(M + W, y + h - 1).lineWidth(0.25).strokeColor('#cbd5e1').stroke();
       y += h;
     }
