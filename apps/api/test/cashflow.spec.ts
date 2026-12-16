@@ -1,6 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { Client, pool, productId, resetState, startApp, tableId } from './helpers';
+import { Client, pool, resetState, startApp } from './helpers';
 
 let app: INestApplication;
 let mgr: Client; let kasir: Client;
@@ -111,5 +111,35 @@ describe('cash-in laci', () => {
     expect((await mgr.get('/bank/accounts')).body.data[0].bookBalance).toBe(1_000_000);
     expect((await kasir.get('/cash-sessions/current')).body.data.cashIn).toBe(0);
     expect(await audit('cash.movement.voided')).toBe(1);
+  });
+});
+
+describe('laporan arus kas dan rekening', () => {
+  it('arus kas laci direkonsiliasi ke shift; rekening menampilkan saldo, QRIS dan ATM', async () => {
+    const acc = await bank(2_000_000);
+    const s = await shift(100_000);
+    await mgr.post('/cash/movements', { id: randomUUID(), cashSessionId: s.id, kind: 'ATM_WITHDRAWAL', amount: 700_000, description: 'Untuk gaji', bankAccountId: acc.id });
+    await mgr.post('/cash/movements', { id: randomUUID(), cashSessionId: s.id, kind: 'OWNER_CAPITAL', amount: 50_000, description: 'Receh' });
+    await mgr.post('/bank/entries', { id: randomUUID(), bankAccountId: acc.id, date: today(), kind: 'QRIS_SETTLEMENT', amount: 120_000, description: 'QRIS kemarin' });
+    await mgr.post('/bank/entries', { id: randomUUID(), bankAccountId: acc.id, date: today(), kind: 'BANK_FEE', amount: 6_500, description: 'Admin' });
+    const cat = (await mgr.get('/expenses/categories')).body.data[0];
+    await kasir.post('/expenses', { id: randomUUID(), categoryId: cat.id, description: 'Belanja sayur', amount: 250_000, source: 'CASH_DRAWER' });
+    await kasir.post(`/cash-sessions/${s.id}/close`, { countedCash: 600_000 });
+
+    const cf = (await mgr.get('/reports/cashflow')).body.data;
+    expect(cf.totals).toMatchObject({ shifts: 1, opening: 100_000, cashIn: 750_000, expenses: 250_000, expected: 600_000, counted: 600_000, difference: 0 });
+    expect(cf.summary.find((x: { label: string }) => x.label === 'Cash-in: Tarik tunai ATM').amount).toBe(700_000);
+    expect(cf.movements).toHaveLength(2);
+    const sh = (await mgr.get('/reports/shifts')).body.data;
+    expect(sh.rows[0].cashIn).toBe(750_000);
+
+    const bk = (await mgr.get('/reports/bank')).body.data;
+    expect(bk.rows[0]).toMatchObject({ opening: 2_000_000, qris: 120_000, atm: 700_000, fee: 6_500, closing: 2_000_000 + 120_000 - 700_000 - 6_500 });
+    expect(bk.atmCheck[2].amount).toBe(0);
+    expect((await kasir.get('/reports/bank')).status).toBe(403);
+    for (const t of ['cashflow', 'bank']) {
+      for (const f of ['pdf', 'xlsx']) expect((await mgr.get(`/reports/${t}/${f}`)).status).toBe(200);
+    }
+    expect((await kasir.get('/reports/bank/pdf')).status).toBe(403);
   });
 });

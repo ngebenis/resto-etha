@@ -8,7 +8,7 @@ interface Rep { range?: { from: string; to: string }; rows?: Row[]; totals?: Row
 
 const TABS = [
   ['dashboard', 'Ringkasan'], ['sales', 'Penjualan'], ['products', 'Produk'], ['payments', 'Pembayaran'], ['cashiers', 'Kasir'],
-  ['voids', 'Batal & refund'], ['expenses', 'Pengeluaran'], ['payroll', 'Gaji'], ['shifts', 'Shift'], ['purchasing', 'Pembelian'], ['inventory', 'Stok'],
+  ['voids', 'Batal & refund'], ['expenses', 'Pengeluaran'], ['payroll', 'Gaji'], ['shifts', 'Shift'], ['cashflow', 'Arus kas laci'], ['bank', 'Rekening'], ['purchasing', 'Pembelian'], ['inventory', 'Stok'],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -74,7 +74,7 @@ export function Reports() {
   return (
     <div className="card p-4"><h2 className="mb-3 text-xl font-bold">Laporan</h2>
       <div className="mb-3 flex flex-wrap gap-2" role="tablist">
-        {TABS.filter(([k]) => k !== 'payroll' || can('hr.view')).map(([k, label]) => <button key={k} role="tab" aria-selected={tab === k} className={`btn !min-h-10 text-sm ${tab === k ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab(k)}>{label}</button>)}
+        {TABS.filter(([k]) => (k !== 'payroll' || can('hr.view')) && (k !== 'bank' || can('bank.view'))).map(([k, label]) => <button key={k} role="tab" aria-selected={tab === k} className={`btn !min-h-10 text-sm ${tab === k ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab(k)}>{label}</button>)}
       </div>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
         {tab !== 'dashboard' && <><label htmlFor="rp-from">Dari</label><input id="rp-from" type="date" className="inp" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} /></>}
@@ -122,8 +122,10 @@ export function Reports() {
             <Table rows={(data.movements ?? []) as Row[]} cols={[['name', 'Bahan'], ['unit', 'Satuan'], ['received', 'Diterima'], ['waste', 'Terbuang'], ['adjustments', 'Penyesuaian']]} />
             <p className="mt-2 text-xs text-slate-500">{data.note}</p>
           </>}
+          {tab === 'cashflow' && <CashFlow d={data} />}
+          {tab === 'bank' && <BankReport d={data} />}
           {tab === 'shifts' && <>
-            <Table rows={rows} foot={data.totals} cols={[['cashierName', 'Kasir'], ['closedAt', 'Ditutup', dt], ['opening', 'Awal', rp], ['cashSales', 'Penjualan tunai', rp], ['cashRefunds', 'Refund', rp], ['cashExpenses', 'Pengeluaran', rp], ['cashPayroll', 'Upah dari laci', rp], ['expected', 'Seharusnya', rp], ['counted', 'Dihitung', rp], ['difference', 'Selisih', rp], ['differenceReason', 'Alasan']]} />
+            <Table rows={rows} foot={data.totals} cols={[['cashierName', 'Kasir'], ['closedAt', 'Ditutup', dt], ['opening', 'Awal', rp], ['cashSales', 'Penjualan tunai', rp], ['cashIn', 'Cash-in', rp], ['cashRefunds', 'Refund', rp], ['cashExpenses', 'Pengeluaran', rp], ['cashPayroll', 'Upah dari laci', rp], ['expected', 'Seharusnya', rp], ['counted', 'Dihitung', rp], ['difference', 'Selisih', rp], ['differenceReason', 'Alasan']]} />
             {Number(data.openShifts) > 0 && <p className="mt-2 text-sm text-amber-800">{String(data.openShifts)} shift masih terbuka (belum masuk laporan ini).</p>}
           </>}
         </div>
@@ -160,6 +162,36 @@ function Voids({ d }: { d: Rep }) {
       <section><h3 className="font-semibold">Item dibatalkan</h3><Table rows={ci} cols={[['orderNo', 'Order'], ['name', 'Item'], ['quantity', 'Qty'], ['value', 'Nilai', rp], ['reason', 'Alasan'], ['byName', 'Oleh'], ['at', 'Waktu', dt]]} /></section>
       <section><h3 className="font-semibold">Refund</h3><Table rows={rf} cols={[['orderNo', 'Order'], ['method', 'Metode'], ['amount', 'Nilai', rp], ['reason', 'Alasan'], ['byName', 'Oleh'], ['at', 'Waktu', dt]]} /></section>
       <p className="text-xs text-slate-500">{String(d.note)}</p>
+    </div>
+  );
+}
+
+function CashFlow({ d }: { d: Rep }) {
+  const t = (d.totals ?? {}) as Row; const sum = (d.summary ?? []) as Row[]; const mv = (d.movements ?? []) as Row[];
+  const KIND: Record<string, string> = { ATM_WITHDRAWAL: 'Tarik tunai ATM', OWNER_CAPITAL: 'Modal dari owner', OTHER_IN: 'Lainnya' };
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+        <Stat label="Omzet tunai" value={rp(t.cashSales)} sub={`${t.shifts} shift ditutup`} />
+        <Stat label="Cash-in laci" value={rp(t.cashIn)} />
+        <Stat label="Kas seharusnya" value={rp(t.expected)} sub={`Dihitung fisik ${rp(t.counted)}`} />
+        <Stat label="Selisih fisik" value={rp(t.difference)} sub={Number(t.difference) === 0 ? 'Cocok' : 'Periksa alasan di laporan Shift'} />
+      </div>
+      <section><h3 className="font-semibold">Uang masuk dan keluar laci</h3><Table rows={sum} cols={[['group', 'Arah'], ['label', 'Keterangan'], ['amount', 'Nilai', rp]]} /></section>
+      <section><h3 className="font-semibold">Rincian cash-in (dari mana saja)</h3><Table rows={mv} cols={[['date', 'Tanggal'], ['kind', 'Jenis', (v) => KIND[String(v)] ?? String(v)], ['description', 'Keterangan'], ['bankAccount', 'Rekening', (v) => String(v ?? '—')], ['amount', 'Nilai', rp], ['recordedBy', 'Pencatat']]} /></section>
+      <p className="text-xs text-slate-500">{String(d.note ?? '')}</p>
+    </div>
+  );
+}
+
+function BankReport({ d }: { d: Rep }) {
+  const rows = (d.rows ?? []) as Row[]; const qc = (d.qrisCheck ?? []) as Row[]; const ac = (d.atmCheck ?? []) as Row[];
+  return (
+    <div className="space-y-4">
+      <Table rows={rows} foot={d.totals} cols={[['account', 'Rekening'], ['opening', 'Saldo awal', rp], ['qris', 'QRIS masuk', rp], ['otherIn', 'Masuk lain', rp], ['atm', 'Tarik ATM', rp], ['fee', 'Biaya bank', rp], ['otherOut', 'Keluar lain', rp], ['closing', 'Saldo akhir (buku)', rp], ['lastStatementDate', 'Cek bank'], ['lastDifference', 'Selisih cek', (v) => (v == null ? '—' : rp(v))]]} />
+      <section><h3 className="font-semibold">Pembanding QRIS</h3><Table rows={qc} cols={[['label', 'Keterangan'], ['amount', 'Nilai', rp]]} /></section>
+      <section><h3 className="font-semibold">Pembanding tarik tunai ATM</h3><Table rows={ac} cols={[['label', 'Keterangan'], ['amount', 'Nilai', rp]]} /></section>
+      <p className="text-xs text-slate-500">{String(d.note ?? '')}</p>
     </div>
   );
 }

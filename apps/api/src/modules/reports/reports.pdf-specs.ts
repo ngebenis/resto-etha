@@ -1,6 +1,6 @@
 import { PdfCol, PdfRow, PdfSection, PdfSpec } from './reports.pdf';
 
-export const REPORT_PDF_TYPES = ['dashboard', 'sales', 'products', 'payments', 'cashiers', 'voids', 'expenses', 'payroll', 'shifts', 'purchasing', 'inventory'] as const;
+export const REPORT_PDF_TYPES = ['dashboard', 'sales', 'products', 'payments', 'cashiers', 'voids', 'expenses', 'payroll', 'shifts', 'cashflow', 'bank', 'purchasing', 'inventory'] as const;
 export type ReportPdfType = (typeof REPORT_PDF_TYPES)[number];
 
 export interface SpecMeta { storeName: string; tz: string; generatedAt: string; generatedBy: string }
@@ -91,9 +91,28 @@ export function buildReportSpec(type: ReportPdfType, d: Data, meta: SpecMeta, op
       break;
     case 'shifts':
       title = 'Laporan Tutup Shift dan Selisih Kas';
-      sections.push({ cols: [t('cashierName', 'Kasir', 1.6), dtc('closedAt', 'Ditutup'), m('opening', 'Awal'), m('cashSales', 'Penj. tunai'), m('cashRefunds', 'Refund'), m('cashExpenses', 'Pengeluaran'), m('cashPayroll', 'Upah laci'), m('expected', 'Seharusnya'), m('counted', 'Dihitung'), m('difference', 'Selisih'), t('differenceReason', 'Alasan', 2)], rows: rows(d.rows), totals: obj(d.totals) });
+      sections.push({ cols: [t('cashierName', 'Kasir', 1.6), dtc('closedAt', 'Ditutup'), m('opening', 'Awal'), m('cashSales', 'Penj. tunai'), m('cashIn', 'Cash-in'), m('cashRefunds', 'Refund'), m('cashExpenses', 'Pengeluaran'), m('cashPayroll', 'Upah laci'), m('expected', 'Seharusnya'), m('counted', 'Dihitung'), m('difference', 'Selisih'), t('differenceReason', 'Alasan', 2)], rows: rows(d.rows), totals: obj(d.totals) });
       if (Number(d.openShifts) > 0) notes.push(`${d.openShifts} shift masih terbuka dan belum masuk laporan ini.`);
       break;
+    case 'cashflow': {
+      title = 'Laporan Arus Kas Laci';
+      sections.push({ title: 'Ringkasan masuk dan keluar', cols: [t('group', 'Arah'), t('label', 'Keterangan', 3), m('amount', 'Nilai')], rows: rows(d.summary) });
+      const tt = obj(d.totals);
+      sections.push({ title: 'Rekonsiliasi kas', cols: [t('label', 'Keterangan', 3), m('value', 'Nilai')], rows: [
+        { label: 'Saldo seharusnya (sistem)', value: tt.expected }, { label: 'Uang fisik dihitung saat tutup shift', value: tt.counted }, { label: 'Selisih (fisik - seharusnya)', value: tt.difference }] });
+      sections.push({ title: 'Rincian uang masuk laci (cash-in)', cols: [dc('date', 'Tanggal'), t('kind', 'Jenis'), t('description', 'Keterangan', 2.4), t('bankAccount', 'Rekening', 1.4), m('amount', 'Nilai'), t('recordedBy', 'Pencatat')], rows: rows(d.movements).map((r) => ({ ...r, kind: ({ ATM_WITHDRAWAL: 'Tarik ATM', OWNER_CAPITAL: 'Modal owner', OTHER_IN: 'Lainnya' } as Record<string, string>)[String(r.kind)] ?? r.kind })) });
+      if (d.note) notes.push(String(d.note));
+      break;
+    }
+    case 'bank': {
+      title = 'Laporan Rekening Bank';
+      sections.push({ cols: [t('account', 'Rekening', 1.6), m('opening', 'Saldo awal'), m('qris', 'QRIS masuk'), m('otherIn', 'Masuk lain'), m('atm', 'Tarik ATM'), m('fee', 'Biaya bank'), m('otherOut', 'Keluar lain'), m('closing', 'Saldo akhir (buku)'), dc('lastStatementDate', 'Tgl cek bank'), m('lastStatement', 'Saldo bank'), m('lastDifference', 'Selisih')], rows: rows(d.rows), totals: obj(d.totals) });
+      sections.push({ title: 'Pembanding QRIS', cols: [t('label', 'Keterangan', 3), m('amount', 'Nilai')], rows: rows(d.qrisCheck) });
+      sections.push({ title: 'Pembanding tarik tunai ATM', cols: [t('label', 'Keterangan', 3), m('amount', 'Nilai')], rows: rows(d.atmCheck) });
+      if (d.note) notes.push(String(d.note));
+      notes.push('Memuat data keuangan; batasi penyebarannya.');
+      break;
+    }
     case 'purchasing':
       title = 'Laporan Pembelian Supplier';
       sections.push({ cols: [t('supplier', 'Supplier', 2.4), i('orders', 'PO'), i('cancelled', 'Batal'), m('ordered', 'Dipesan'), m('received', 'Diterima')], rows: rows(d.rows), totals: obj(d.totals) });

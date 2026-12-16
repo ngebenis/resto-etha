@@ -42,7 +42,7 @@ Pengeluaran: `/expenses` (+ `/categories`, `/settings`, `/:id/approve|reject|voi
 
 ## Ekspor PDF dan Excel
 
-`GET /reports/:type/pdf` dan `GET /reports/:type/xlsx` (Excel) untuk `dashboard` (`?date=`), `sales`, `products` (`&by=product|category`), `payments`, `cashiers`, `voids`, `expenses`, `shifts`, `purchasing`, `inventory` (izin `report.view`) dan `payroll` (izin `hr.view`, PDF diberi catatan rahasia). Parameter `from`/`to` dan batas rentang sama dengan layar laporan.
+`GET /reports/:type/pdf` dan `GET /reports/:type/xlsx` (Excel) untuk `dashboard` (`?date=`), `sales`, `products` (`&by=product|category`), `payments`, `cashiers`, `voids`, `expenses`, `shifts`, `cashflow`, `bank` (butuh juga `bank.view`), `purchasing`, `inventory` (izin `report.view`) dan `payroll` (izin `hr.view`, PDF diberi catatan rahasia). Parameter `from`/`to` dan batas rentang sama dengan layar laporan.
 - **Sumber angka sama persis dengan layar:** PDF dibuat di server dari `ReportsService` yang sama (tidak menghitung ulang), jadi tidak mungkin berbeda dari layar/rekonsiliasi.
 - Respons memakai envelope biasa: `{ filename, contentType, dataBase64, bytes }` (agar token/refresh klien tidak berubah). Dashboard admin: tombol **Unduh Excel** dan **Unduh PDF** di tab Laporan mengikuti tab, rentang tanggal, dan pengelompokan yang sedang tampil.
 - Isi: judul, toko, periode, waktu pembuatan (zona waktu toko) dan pembuat, tabel (tajuk diulang tiap halaman, total, teks panjang dibungkus maks. 3 baris), catatan definisi KPI, nomor halaman. Layout otomatis landscape bila tabel lebih dari 7 kolom.

@@ -1,7 +1,7 @@
 import { Controller, Get, Injectable, Module, Param, Query } from '@nestjs/common';
 import { isValidDate } from '../../common/dates';
-import { badRequest, notFound } from '../../common/errors';
-import { Actor, CurrentActor, RequirePermissions } from '../../common/request-context';
+import { badRequest, forbidden, notFound } from '../../common/errors';
+import { Actor, CurrentActor, RequirePermissions, hasPerm } from '../../common/request-context';
 import { DbService } from '../../db/db.service';
 import { AuditService } from '../../common/audit.service';
 import { renderPdf } from './reports.pdf';
@@ -18,6 +18,7 @@ import { REPORT_PDF_TYPES, ReportPdfType, buildReportSpec } from './reports.pdf-
  * Semua angka dihitung langsung dari tabel transaksi sumber; tidak ada tabel agregat.
  */
 export interface Range { from: string; to: string }
+export const CASH_IN_LABEL: Record<string, string> = { ATM_WITHDRAWAL: 'Tarik tunai ATM', OWNER_CAPITAL: 'Modal dari owner', OTHER_IN: 'Lainnya' };
 
 const PO = `
   WITH s AS (SELECT timezone AS tz FROM stores WHERE id=$1),
@@ -154,11 +155,79 @@ export class ReportsService {
               COALESCE((SELECT sum(amount) FROM refunds WHERE cash_session_id=cs.id AND method='CASH'),0) AS "cashRefunds",
               COALESCE((SELECT sum(amount) FROM expenses WHERE cash_session_id=cs.id AND source='CASH_DRAWER' AND status='APPROVED'),0) AS "cashExpenses",
               COALESCE((SELECT sum(amount) FROM payroll_payouts WHERE cash_session_id=cs.id AND source='CASH_DRAWER' AND status='PAID'),0) AS "cashPayroll",
+              COALESCE((SELECT sum(amount) FROM cash_movements WHERE cash_session_id=cs.id AND status='POSTED'),0) AS "cashIn",
               cs.expected_cash AS expected, cs.counted_cash AS counted, cs.difference, cs.difference_reason AS "differenceReason"
          FROM cash_sessions cs CROSS JOIN s JOIN users u ON u.id=cs.opened_by
         WHERE cs.store_id=$1 AND cs.status='CLOSED' AND (cs.closed_at AT TIME ZONE s.tz)::date BETWEEN $2::date AND $3::date ORDER BY cs.closed_at`, [storeId, r.from, r.to])).rows as { difference: number; expected: number; counted: number }[];
     const open = (await this.db.query(`SELECT count(*)::int n FROM cash_sessions WHERE store_id=$1 AND status='OPEN'`, [storeId])).rows[0].n;
     return { range: r, rows, openShifts: open, totals: { shifts: rows.length, expected: rows.reduce((s, x) => s + x.expected, 0), counted: rows.reduce((s, x) => s + x.counted, 0), difference: rows.reduce((s, x) => s + x.difference, 0) } };
+  }
+
+  /** Arus kas laci: dari mana uang masuk (omzet tunai, cash-in) dan untuk apa keluar (refund, pengeluaran per kategori, upah), menurut shift yang DITUTUP pada periode. */
+  async cashflow(storeId: string, r: Range) {
+    const q = (sql: string) => this.db.query(sql, [storeId, r.from, r.to]);
+    const SESS = `WITH s AS (SELECT timezone AS tz FROM stores WHERE id=$1),
+      cs AS (SELECT c.* FROM cash_sessions c, s WHERE c.store_id=$1 AND c.status='CLOSED' AND (c.closed_at AT TIME ZONE s.tz)::date BETWEEN $2::date AND $3::date)`;
+    const one = async (sql: string) => Number(((await q(`${SESS} ${sql}`)).rows[0] as { v: number }).v);
+    const opening = await one(`SELECT COALESCE(sum(opening_cash),0) AS v FROM cs`);
+    const cashSales = await one(`SELECT COALESCE(sum(p.amount),0) AS v FROM payments p JOIN cs ON cs.id=p.cash_session_id WHERE p.method='CASH' AND p.status='VERIFIED'`);
+    const cashInRows = (await q(`${SESS} SELECT m.kind, COALESCE(sum(m.amount),0) AS amount, count(*)::int AS count FROM cash_movements m JOIN cs ON cs.id=m.cash_session_id WHERE m.status='POSTED' GROUP BY m.kind ORDER BY m.kind`)).rows as { kind: string; amount: number; count: number }[];
+    const refunds = await one(`SELECT COALESCE(sum(f.amount),0) AS v FROM refunds f JOIN cs ON cs.id=f.cash_session_id WHERE f.method='CASH'`);
+    const expRows = (await q(`${SESS} SELECT c.name AS category, COALESCE(sum(e.amount),0) AS amount, count(*)::int AS count FROM expenses e JOIN cs ON cs.id=e.cash_session_id JOIN expense_categories c ON c.id=e.category_id WHERE e.source='CASH_DRAWER' AND e.status='APPROVED' GROUP BY c.name ORDER BY amount DESC, c.name`)).rows as { category: string; amount: number; count: number }[];
+    const payroll = await one(`SELECT COALESCE(sum(p.amount),0) AS v FROM payroll_payouts p JOIN cs ON cs.id=p.cash_session_id WHERE p.source='CASH_DRAWER' AND p.status='PAID'`);
+    const counted = await one(`SELECT COALESCE(sum(counted_cash),0) AS v FROM cs`);
+    const shifts = await one(`SELECT count(*) AS v FROM cs`);
+    const cashIn = cashInRows.reduce((x, y) => x + Number(y.amount), 0);
+    const expenses = expRows.reduce((x, y) => x + Number(y.amount), 0);
+    const expected = opening + cashSales + cashIn - refunds - expenses - payroll;
+    const summary = [
+      { label: 'Saldo awal laci (semua shift)', amount: opening, group: 'Masuk' },
+      { label: 'Omzet tunai', amount: cashSales, group: 'Masuk' },
+      ...cashInRows.map((x) => ({ label: `Cash-in: ${CASH_IN_LABEL[x.kind] ?? x.kind}`, amount: Number(x.amount), group: 'Masuk' })),
+      { label: 'Refund tunai', amount: refunds, group: 'Keluar' },
+      ...expRows.map((x) => ({ label: `Pengeluaran: ${x.category}`, amount: Number(x.amount), group: 'Keluar' })),
+      { label: 'Upah dibayar dari laci', amount: payroll, group: 'Keluar' },
+    ];
+    const movements = (await q(`${SESS}
+      SELECT (m.created_at AT TIME ZONE (SELECT tz FROM s))::date::text AS date, m.kind, m.amount, m.description, m.reference, ba.name AS "bankAccount", u.full_name AS "recordedBy"
+        FROM cash_movements m JOIN cs ON cs.id=m.cash_session_id JOIN users u ON u.id=m.created_by LEFT JOIN bank_entries be ON be.id=m.bank_entry_id LEFT JOIN bank_accounts ba ON ba.id=be.bank_account_id
+       WHERE m.status='POSTED' ORDER BY m.created_at`)).rows;
+    return { range: r, summary, movements, totals: { shifts, opening, cashSales, cashIn, refunds, expenses, payroll, expected, counted, difference: counted - expected },
+      note: 'Hanya shift yang sudah ditutup pada periode. Saldo seharusnya = awal + omzet tunai + cash-in - refund - pengeluaran laci - upah laci. Selisih = hitung fisik - seharusnya.' };
+  }
+
+  /** Buku rekening: saldo awal periode, mutasi per jenis, saldo akhir, rekonsiliasi terakhir, dan pembanding QRIS POS vs QRIS masuk rekening. */
+  async bank(storeId: string, r: Range) {
+    const accounts = (await this.db.query<{ id: string; name: string; opening_balance: number; opening_date: string }>(
+      `SELECT id, name, opening_balance, opening_date::text FROM bank_accounts WHERE store_id=$1 ORDER BY name`, [storeId])).rows;
+    const rows: Record<string, unknown>[] = [];
+    for (const a of accounts.filter((x) => x.opening_date <= r.to)) {
+      const agg = (await this.db.query<{ before: number; inn: number; out: number; qris: number; atm: number; fee: number }>(
+        `SELECT COALESCE(sum(CASE WHEN entry_date < $2::date THEN CASE direction WHEN 'IN' THEN amount ELSE -amount END END),0) AS before,
+                COALESCE(sum(CASE WHEN entry_date BETWEEN $2::date AND $3::date AND direction='IN' THEN amount END),0) AS inn,
+                COALESCE(sum(CASE WHEN entry_date BETWEEN $2::date AND $3::date AND direction='OUT' THEN amount END),0) AS out,
+                COALESCE(sum(CASE WHEN entry_date BETWEEN $2::date AND $3::date AND kind='QRIS_SETTLEMENT' THEN amount END),0) AS qris,
+                COALESCE(sum(CASE WHEN entry_date BETWEEN $2::date AND $3::date AND kind='ATM_WITHDRAWAL' THEN amount END),0) AS atm,
+                COALESCE(sum(CASE WHEN entry_date BETWEEN $2::date AND $3::date AND kind='BANK_FEE' THEN amount END),0) AS fee
+           FROM bank_entries WHERE bank_account_id=$1 AND status='POSTED' AND entry_date <= $3::date`, [a.id, r.from, r.to])).rows[0];
+      const recon = (await this.db.query(`SELECT statement_date::text AS date, statement_balance AS "statement", book_balance AS book, difference FROM bank_reconciliations WHERE bank_account_id=$1 AND statement_date <= $2::date ORDER BY statement_date DESC, created_at DESC LIMIT 1`, [a.id, r.to])).rows[0] as { date: string; statement: number; difference: number } | undefined;
+      const inn = Number(agg.inn); const out = Number(agg.out);
+      const base = Number(a.opening_balance) + Number(agg.before); // saldo awal rekening + mutasi sebelum periode (tidak ada mutasi sebelum tanggal saldo awal)
+      rows.push({ account: a.name, opening: base, qris: Number(agg.qris), otherIn: inn - Number(agg.qris), atm: Number(agg.atm), fee: Number(agg.fee), otherOut: out - Number(agg.atm) - Number(agg.fee), closing: base + inn - out,
+        lastStatementDate: recon?.date ?? null, lastStatement: recon?.statement ?? null, lastDifference: recon?.difference ?? null });
+    }
+    const posQris = Number((await this.db.query(
+      `WITH s AS (SELECT timezone AS tz FROM stores WHERE id=$1)
+       SELECT COALESCE(sum(p.amount),0) AS v FROM payments p, s WHERE p.store_id=$1 AND p.method='QRIS_STATIC' AND p.status='VERIFIED' AND (p.created_at AT TIME ZONE s.tz)::date BETWEEN $2::date AND $3::date`, [storeId, r.from, r.to])).rows[0].v);
+    const qrisBank = rows.reduce((x, y) => x + (y.qris as number), 0);
+    const atmTotal = rows.reduce((x, y) => x + (y.atm as number), 0);
+    const atmInDrawer = Number((await this.db.query(`WITH s AS (SELECT timezone AS tz FROM stores WHERE id=$1) SELECT COALESCE(sum(m.amount),0) AS v FROM cash_movements m, s WHERE m.store_id=$1 AND m.kind='ATM_WITHDRAWAL' AND m.status='POSTED' AND (m.created_at AT TIME ZONE s.tz)::date BETWEEN $2::date AND $3::date`, [storeId, r.from, r.to])).rows[0].v);
+    const sum = (k: string) => rows.reduce((x, y) => x + (y[k] as number), 0);
+    return { range: r, rows,
+      qrisCheck: [{ label: 'QRIS terverifikasi di POS (menurut tanggal pembayaran)', amount: posQris }, { label: 'QRIS masuk rekening (menurut tanggal mutasi)', amount: qrisBank }, { label: 'Selisih (POS - rekening)', amount: posQris - qrisBank }],
+      atmCheck: [{ label: 'Tarik tunai ATM keluar dari rekening', amount: atmTotal }, { label: 'Tarik tunai ATM tercatat masuk laci', amount: atmInDrawer }, { label: 'Selisih', amount: atmTotal - atmInDrawer }],
+      totals: { opening: sum('opening'), qris: sum('qris'), otherIn: sum('otherIn'), atm: sum('atm'), fee: sum('fee'), otherOut: sum('otherOut'), closing: sum('closing') },
+      note: 'QRIS masuk rekening biasanya tertunda 1-2 hari dari pembayaran di POS, jadi selisih pada periode pendek wajar. Tarik ATM selalu tercatat bersamaan di rekening dan laci, sehingga selisihnya harus 0. Saldo akhir dihitung dari catatan aplikasi; cocokkan dengan saldo mutasi bank lewat menu Rekonsiliasi.' };
   }
 
   async purchasing(storeId: string, r: Range) {
@@ -216,6 +285,7 @@ export class ReportsController {
   /** PDF/Excel dibuat dari data ReportsService yang sama dengan layar laporan. Dikirim sebagai base64 dalam envelope agar klien (token/refresh) tidak berubah. */
   private async pdf(a: Actor, type: ReportPdfType, f?: string, t?: string, by?: string, format: ExportFormat = 'pdf'): Promise<ExportResult> {
     if (by && by !== 'product' && by !== 'category') throw badRequest('VALIDATION_ERROR', 'by harus product atau category');
+    if (type === 'bank' && !hasPerm(a, 'bank.view')) throw forbidden();
     const svc = this.svc;
     let data: Record<string, unknown>; let from: string; let to: string;
     if (type === 'dashboard') { const d = await svc.dashboard(a.storeId, t); data = d as unknown as Record<string, unknown>; from = to = d.date; }
@@ -270,6 +340,10 @@ export class ReportsController {
   async payroll(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.svc.payroll(a.storeId, await this.r(a, f, t)); }
   @Get('shifts') @RequirePermissions('report.view')
   async shifts(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.svc.shifts(a.storeId, await this.r(a, f, t)); }
+  @Get('cashflow') @RequirePermissions('report.view')
+  async cashflow(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.svc.cashflow(a.storeId, await this.r(a, f, t)); }
+  @Get('bank') @RequirePermissions('report.view', 'bank.view')
+  async bank(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.svc.bank(a.storeId, await this.r(a, f, t)); }
   @Get('purchasing') @RequirePermissions('report.view')
   async purchasing(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.svc.purchasing(a.storeId, await this.r(a, f, t)); }
   @Get('inventory') @RequirePermissions('report.view')

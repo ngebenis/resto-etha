@@ -11,6 +11,7 @@ import { Recipes } from './pages/Recipes';
 import { Reports } from './pages/Reports';
 import { Roles } from './pages/Roles';
 import { Tables } from './pages/Tables';
+import { Bank } from './pages/Bank';
 import { Users } from './pages/Users';
 import './index.css';
 
@@ -36,6 +37,7 @@ const TABS = [
   ['recipes', 'Resep', 'inventory.view', Recipes],
   ['tables', 'Meja', 'table.view', Tables],
   ['printers', 'Printer', 'printer.manage', Printers],
+  ['bank', 'Kas & Bank', 'bank.view', Bank],
   ['audit', 'Audit log', 'audit.view', Audit],
   ['reports', 'Laporan', 'report.view', Reports],
 ] as const;
