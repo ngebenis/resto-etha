@@ -9,6 +9,7 @@ import { badRequest, conflict, forbidden, notFound } from '../../common/errors';
 import { EventsGateway } from '../../common/events.gateway';
 import { Actor, CurrentActor, hasPerm, RequirePermissions } from '../../common/request-context';
 import { DbService } from '../../db/db.service';
+import { RecipesModule, RecipeStockService } from '../recipes/recipes.module';
 import { loadOrder, recalcOrder, syncTableStatus } from './order.queries';
 import { MergeDto, SplitDto, SplitMergeService } from './split-merge.service';
 
@@ -24,6 +25,9 @@ export class NewItemDto {
   @IsInt() @Min(1) @Max(999) quantity!: number;
   @IsOptional() @IsString() @MaxLength(200) note?: string;
   @IsOptional() @IsArray() @ArrayMaxSize(20) @IsUUID(undefined, { each: true }) modifierIds?: string[];
+}
+class SendDto {
+  @IsOptional() @IsArray() @ArrayMaxSize(100) @IsUUID(undefined, { each: true }) usePortionItemIds?: string[];
 }
 class AddItemsDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100) @ValidateNested({ each: true }) @Type(() => NewItemDto) items!: NewItemDto[];
@@ -53,7 +57,7 @@ interface Pending {
 
 @Injectable()
 export class OrdersService {
-  constructor(private readonly db: DbService, private readonly audit: AuditService, private readonly ws: EventsGateway) {}
+  constructor(private readonly db: DbService, private readonly audit: AuditService, private readonly ws: EventsGateway, private readonly recipes: RecipeStockService) {}
 
   private flush(storeId: string, events: Pending[]) {
     for (const e of events) this.ws.emit(storeId, e.type, e.entityId, e.payload);
@@ -219,6 +223,9 @@ export class OrdersService {
         const k = (await c.query<{ id: string; status: string }>('SELECT id, status FROM kitchen_ticket_items WHERE order_item_id=$1 FOR UPDATE', [itemId])).rows[0];
         if (k?.status === 'SERVED') throw conflict('ITEM_ALREADY_SERVED', 'Item sudah disajikan; gunakan proses koreksi/refund');
         if (k) {
+          const info = (await c.query<{ product_id: string; quantity: number; ready_at: string }>(
+            `SELECT i.product_id, i.quantity, k.status_changed_at::text AS ready_at FROM order_items i JOIN kitchen_ticket_items k ON k.order_item_id=i.id WHERE i.id=$1`, [itemId])).rows[0];
+          await this.recipes.releaseOnCancel(c, a, { id: itemId, productId: info.product_id, quantity: info.quantity, kitchenStatus: k.status, readyAt: info.ready_at });
           await c.query(`UPDATE kitchen_ticket_items SET status='CANCELLED', status_changed_by=$2, status_changed_at=now() WHERE id=$1`, [k.id, a.id]);
           events.push({ type: WS_EVENTS.KITCHEN_ITEM_STATUS_CHANGED, entityId: k.id, payload: { orderId: id, orderItemId: itemId, status: 'CANCELLED', name: it.product_name } });
         }
@@ -234,8 +241,12 @@ export class OrdersService {
     return this.get(a, id);
   }
 
+  portionOffers(a: Actor, id: string) {
+    return this.db.tx(async (c) => { await this.lockOrder(c, a, id); return this.recipes.offers(c, a, id); });
+  }
+
   /** Kirim item DRAFT ke dapur. Pengiriman ke-2 dst. untuk station yang sama menjadi tiket tambahan (delta). */
-  async send(a: Actor, id: string) {
+  async send(a: Actor, id: string, usePortionItemIds: string[] = []) {
     const events: Pending[] = [];
     await this.db.tx(async (c) => {
       const o = await this.lockOrder(c, a, id);
@@ -260,6 +271,10 @@ export class OrdersService {
         events.push({ type: WS_EVENTS.KITCHEN_TICKET_CREATED, entityId: ticket.id, payload: { ticketId: ticket.id, orderId: id, stationId: station, batchNo: batch, additional: batch > 1 } });
       }
       await c.query(`UPDATE order_items SET status='SENT' WHERE order_id=$1 AND status='DRAFT'`, [id]);
+      const orderNo = (await c.query<{ order_no: string }>('SELECT order_no FROM orders WHERE id=$1', [id])).rows[0].order_no;
+      const full = (await c.query<{ id: string; product_id: string; name: string; quantity: number }>(
+        `SELECT id, product_id, product_name AS name, quantity FROM order_items WHERE id = ANY($1::uuid[])`, [drafts.map((d) => d.id)])).rows;
+      await this.recipes.afterSend(c, a, { id, orderNo }, full.map((f) => ({ id: f.id, productId: f.product_id, name: f.name, quantity: f.quantity })), usePortionItemIds);
       await c.query('UPDATE orders SET version=version+1, updated_at=now() WHERE id=$1', [id]);
       await this.orderEvent(c, a, id, 'SENT_TO_KITCHEN', { itemIds: drafts.map((d) => d.id) });
       await this.audit.log(a, a.storeId, 'order.sent_to_kitchen', 'order', id, { items: drafts.length }, c);
@@ -367,6 +382,10 @@ export class OrdersService {
       if (hasPay) throw conflict('PAYMENT_EXISTS', 'Order memiliki pembayaran; tidak dapat dibatalkan');
       const sent = (await c.query(`SELECT 1 FROM order_items WHERE order_id=$1 AND status='SENT'`, [id])).rowCount;
       if (sent && !hasPerm(a, 'order.cancel_item')) throw forbidden('Membatalkan order yang sudah dikirim ke dapur membutuhkan izin supervisor');
+      const sentItems = (await c.query<{ id: string; product_id: string; quantity: number; kstatus: string | null; ready_at: string | null }>(
+        `SELECT i.id, i.product_id, i.quantity, k.status AS kstatus, k.status_changed_at::text AS ready_at FROM order_items i
+           LEFT JOIN kitchen_ticket_items k ON k.order_item_id=i.id WHERE i.order_id=$1 AND i.status='SENT' AND COALESCE(k.status,'') <> 'SERVED'`, [id])).rows;
+      for (const it of sentItems) await this.recipes.releaseOnCancel(c, a, { id: it.id, productId: it.product_id, quantity: it.quantity, kitchenStatus: it.kstatus, readyAt: it.ready_at });
       await c.query(`UPDATE kitchen_ticket_items SET status='CANCELLED', status_changed_by=$2, status_changed_at=now()
                        WHERE order_item_id IN (SELECT id FROM order_items WHERE order_id=$1) AND status <> 'SERVED'`, [id, a.id]);
       await c.query(`UPDATE order_items SET status='CANCELLED', cancel_reason=$2, cancelled_by=$3, cancelled_at=now() WHERE order_id=$1 AND status <> 'CANCELLED'`, [id, reason, a.id]);
@@ -415,7 +434,11 @@ export class OrdersController {
   cancelItem(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Param('itemId', ParseUUIDPipe) itemId: string, @Body() dto: ReasonDto) { return this.svc.cancelItem(a, id, itemId, dto.reason); }
 
   @Post(':id/send') @HttpCode(200) @RequirePermissions('order.update')
-  send(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) { return this.svc.send(a, id); }
+  send(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SendDto) { return this.svc.send(a, id, dto?.usePortionItemIds ?? []); }
+
+  /** Item draft yang bisa memakai porsi siap saji (item matang yang dibatalkan, belum lewat batas waktu). */
+  @Get(':id/portion-offers') @RequirePermissions('order.update')
+  portionOffers(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) { return this.svc.portionOffers(a, id); }
 
   @Post(':id/move-table') @HttpCode(200) @RequirePermissions('order.move_table')
   move(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: MoveTableDto) { return this.svc.moveTable(a, id, dto.toTableId); }
@@ -430,5 +453,5 @@ export class OrdersController {
   cancel(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ReasonDto) { return this.svc.cancelOrder(a, id, dto.reason); }
 }
 
-@Module({ controllers: [OrdersController], providers: [OrdersService, SplitMergeService], exports: [OrdersService] })
+@Module({ imports: [RecipesModule], controllers: [OrdersController], providers: [OrdersService, SplitMergeService], exports: [OrdersService] })
 export class OrdersModule {}

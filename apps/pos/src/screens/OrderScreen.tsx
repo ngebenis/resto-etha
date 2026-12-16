@@ -19,6 +19,7 @@ export function OrderScreen({ orderId, onBack, onSwitch }: { orderId: string; on
   const [busy, setBusy] = useState(false);
   const [offlineView, setOfflineView] = useState(false);
   const [catStale, setCatStale] = useState(false);
+  const [offers, setOffers] = useState<PortionOffer[] | null>(null);
   const [picking, setPicking] = useState<string | null>(null);
   const [modal, setModal] = useState<null | 'pay' | 'move' | 'split' | 'merge' | 'cancel' | 'refund' | 'reprint' | { cancelItem: OrderItem } | { note: OrderItem }>(null);
 
@@ -58,6 +59,13 @@ export function OrderScreen({ orderId, onBack, onSwitch }: { orderId: string; on
     else void addProduct(productId);
   };
   const changeQty = (i: OrderItem, d: number) => act(() => data.setQty(order, i, i.quantity + d));
+
+  const sendNow = (ids: string[]) => actOnline(() => api.post(`/orders/${orderId}/send`, ids.length ? { usePortionItemIds: ids } : {}), 'Terkirim ke dapur');
+  const sendToKitchen = async () => {
+    const o = await actOnline(() => api.get<PortionOffer[]>(`/orders/${orderId}/portion-offers`));
+    if (o === undefined) return;
+    if (o.length) setOffers(o); else await sendNow([]);
+  };
 
   const checkoutAndPay = async () => { const o = await actOnline(() => api.post<Order>(`/orders/${orderId}/checkout`)); if (o) setModal('pay'); };
 
@@ -149,7 +157,7 @@ export function OrderScreen({ orderId, onBack, onSwitch }: { orderId: string; on
           <div className="flex items-baseline justify-between"><span className="text-lg">Total{order.local && <em className="ml-1 text-sm text-amber-700">(estimasi)</em>}</span><span className="text-3xl font-bold">{formatRupiah(order.total)}</span></div>
           {editable && (
             <>
-              <button className="btn btn-primary w-full" disabled={busy || drafts.length === 0 || offline} title={needOnline} onClick={() => actOnline(() => api.post(`/orders/${orderId}/send`), 'Terkirim ke dapur')}>
+              <button className="btn btn-primary w-full" disabled={busy || drafts.length === 0 || offline} title={needOnline} onClick={() => void sendToKitchen()}>
                 🍳 Kirim ke dapur{drafts.length > 0 && ` (${drafts.reduce((s, i) => s + i.quantity, 0)})`}
               </button>
               <button className="btn btn-ok w-full" disabled={busy || live.length === 0 || drafts.length > 0 || offline} title={needOnline} onClick={checkoutAndPay}>
@@ -190,6 +198,7 @@ export function OrderScreen({ orderId, onBack, onSwitch }: { orderId: string; on
         <TextPrompt title="Cetak ulang struk" label="Alasan (struk akan bertanda SALINAN dan dicatat di audit)" confirmText="Cetak ulang" onClose={() => setModal(null)}
           onSubmit={async (reason) => { try { await api.post('/print-jobs/receipt', { orderId, reason }); notify('Struk salinan dikirim ke printer'); setModal(null); } catch (e) { fail(e); } }} />
       )}
+      {offers && <PortionOfferModal offers={offers} onClose={() => setOffers(null)} onSend={(ids) => { setOffers(null); void sendNow(ids); }} />}
       {picking && catalog && (
         <ModifierPicker product={catalog.products.find((p) => p.id === picking)!} groups={data.groupsFor(catalog, picking)}
           onClose={() => setPicking(null)} onConfirm={(ids) => { const id = picking; setPicking(null); void addProduct(id, ids); }} />
@@ -352,6 +361,29 @@ function ModifierPicker({ product, groups, onClose, onConfirm }: {
         <button className="btn btn-primary w-full" disabled={!ok} onClick={() => onConfirm(ids)}>
           {ok ? `Tambah · ${formatRupiah(product.price + delta)}` : 'Lengkapi pilihan wajib'}
         </button>
+      </div>
+    </Modal>
+  );
+}
+
+interface PortionOffer { itemId: string; name: string; quantity: number; available: number; expiresAt: string }
+function PortionOfferModal({ offers, onClose, onSend }: { offers: PortionOffer[]; onClose: () => void; onSend: (ids: string[]) => void }) {
+  const [on, setOn] = useState<Record<string, boolean>>(() => Object.fromEntries(offers.map((o) => [o.itemId, true])));
+  const time = (v: string) => new Date(v).toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit' });
+  return (
+    <Modal title="Ada porsi siap saji" onClose={onClose}>
+      <p className="mb-3 text-sm text-slate-600">Menu ini sudah matang karena pesanan sebelumnya dibatalkan. Memakainya tidak memotong stok lagi dan langsung berstatus siap di dapur. Periksa kondisi makanan sebelum disajikan.</p>
+      <div className="space-y-2">
+        {offers.map((o) => (
+          <label key={o.itemId} className="flex min-h-12 items-center gap-3 rounded-xl border border-slate-200 p-3">
+            <input type="checkbox" className="h-6 w-6" checked={on[o.itemId]} onChange={(e) => setOn({ ...on, [o.itemId]: e.target.checked })} />
+            <span className="flex-1"><strong>{o.quantity}× {o.name}</strong><span className="block text-sm text-slate-600">Tersedia {o.available} porsi · pakai sebelum {time(o.expiresAt)}</span></span>
+          </label>
+        ))}
+      </div>
+      <div className="mt-4 flex gap-2">
+        <button className="btn btn-ghost flex-1" onClick={onClose}>Batal</button>
+        <button className="btn btn-primary flex-1" onClick={() => onSend(offers.filter((o) => on[o.itemId]).map((o) => o.itemId))}>Kirim ke dapur</button>
       </div>
     </Modal>
   );

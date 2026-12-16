@@ -6,6 +6,7 @@ import { Toast } from './lib/ui';
 import { Devices } from './pages/Devices';
 import { Menu } from './pages/Menu';
 import { Printers } from './pages/Printers';
+import { Recipes } from './pages/Recipes';
 import { Reports } from './pages/Reports';
 import { Roles } from './pages/Roles';
 import { Tables } from './pages/Tables';
@@ -31,6 +32,7 @@ const TABS = [
   ['roles', 'Role & izin', 'role.manage', Roles],
   ['devices', 'Perangkat', 'device.manage', Devices],
   ['menu', 'Menu & modifier', 'menu.view', Menu],
+  ['recipes', 'Resep', 'inventory.view', Recipes],
   ['tables', 'Meja', 'table.view', Tables],
   ['printers', 'Printer', 'printer.manage', Printers],
   ['reports', 'Laporan', 'report.view', Reports],

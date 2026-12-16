@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { PoolClient } from 'pg';
 import { badRequest, conflict, notFound } from '../../common/errors';
 
-export type MovementKind = 'OPENING' | 'RECEIPT' | 'ADJUSTMENT' | 'WASTE' | 'OPNAME';
+export type MovementKind = 'OPENING' | 'RECEIPT' | 'ADJUSTMENT' | 'WASTE' | 'OPNAME' | 'SALE' | 'SALE_RETURN';
 
 export interface MovementInput {
   id?: string;

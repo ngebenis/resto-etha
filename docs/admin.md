@@ -22,3 +22,6 @@ Tab **Laporan** (izin `report.view`; tab Gaji butuh `hr.view`) memakai endpoint 
 - **Meja** (izin `table.view` untuk melihat, `table.manage` untuk mengubah): tambah meja (nomor, nama, kapasitas, bentuk; masuk ke area pertama), ubah nama/kapasitas, nonaktifkan/aktifkan. Meja dengan order aktif ditolak server saat dinonaktifkan. Posisi dan ukuran di denah tetap diatur lewat mode edit di POS (butuh `table.layout.edit` dan kontrol revisi).
 - **Printer** (izin `printer.manage`): tambah, ubah nama/IP/port/lebar kertas, nonaktifkan, cetak tes, lihat pekerjaan cetak terakhir dan coba ulang yang gagal. IP harus IPv4 (validasi di server). Belum diuji dengan printer fisik.
 - Uji: `scripts/e2e-admin-devices.cjs`.
+
+## Resep
+Tab **Resep** (lihat `docs/recipes.md`): isi bahan per menu, konfirmasi (izin `inventory.approve`), atur lama porsi matang ditahan (default 30 menit), dan lihat porsi siap saji. Uji: `scripts/e2e-recipes.cjs`.

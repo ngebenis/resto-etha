@@ -1,0 +1,235 @@
+import { Body, Controller, Get, HttpCode, Injectable, Module, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsInt, IsOptional, IsPositive, IsString, IsUUID, Max, Min, ValidateNested } from 'class-validator';
+import { PoolClient } from 'pg';
+import { AuditService } from '../../common/audit.service';
+import { badRequest, conflict, notFound } from '../../common/errors';
+import { Actor, CurrentActor, RequirePermissions } from '../../common/request-context';
+import { DbService } from '../../db/db.service';
+import { applyMovement, toBase } from '../inventory/stock';
+
+class RecipeLineDto {
+  @IsUUID() ingredientId!: string;
+  @IsOptional() @IsString() unitCode?: string;
+  @IsPositive() quantity!: number;
+}
+class RecipeDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => RecipeLineDto) items!: RecipeLineDto[];
+}
+class HoldDto {
+  @IsInt() @Min(0) @Max(1440) readyPortionHoldMinutes!: number;
+}
+
+export interface Offer { itemId: string; name: string; quantity: number; available: number; expiresAt: string }
+interface DraftItem { id: string; productId: string; name: string; quantity: number }
+
+/**
+ * Pemotongan stok dari resep (hanya resep CONFIRMED), pengembalian stok, dan porsi siap saji.
+ * Semua method berjalan di dalam transaksi pemanggil (client `c`).
+ */
+@Injectable()
+export class RecipeStockService {
+  constructor(private readonly db: DbService, private readonly audit: AuditService) {}
+
+  async holdMinutes(c: PoolClient, storeId: string): Promise<number> {
+    return (await c.query<{ m: number }>('SELECT ready_portion_hold_minutes AS m FROM stores WHERE id=$1', [storeId])).rows[0].m;
+  }
+
+  /** Porsi yang lewat batas waktu ditandai EXPIRED (tidak bisa dipakai lagi). Stok sudah terpotong saat dikirim, jadi tidak ada gerakan stok. */
+  async sweepExpired(c: PoolClient, a: Actor) {
+    const r = (await c.query<{ id: string; product_id: string; remaining: number }>(
+      `UPDATE ready_portions SET status='EXPIRED' WHERE store_id=$1 AND status='HELD' AND expires_at <= now() RETURNING id, product_id, remaining`, [a.storeId])).rows;
+    for (const p of r) await this.audit.log(a, a.storeId, 'recipe.portion_expired', 'ready_portion', p.id, { productId: p.product_id, remaining: p.remaining }, c);
+  }
+
+  async offers(c: PoolClient, a: Actor, orderId: string): Promise<Offer[]> {
+    await this.sweepExpired(c, a);
+    const drafts = (await c.query<{ id: string; product_id: string; name: string; quantity: number }>(
+      `SELECT i.id, i.product_id, i.product_name AS name, i.quantity FROM order_items i JOIN orders o ON o.id=i.order_id
+        WHERE i.order_id=$1 AND o.store_id=$2 AND i.status='DRAFT' ORDER BY i.created_at, i.id`, [orderId, a.storeId])).rows;
+    const avail = new Map<string, { n: number; exp: string }>();
+    for (const p of (await c.query<{ product_id: string; n: number; exp: string }>(
+      `SELECT product_id, sum(remaining)::int AS n, min(expires_at)::text AS exp FROM ready_portions
+        WHERE store_id=$1 AND status='HELD' AND remaining>0 AND expires_at > now() GROUP BY product_id`, [a.storeId])).rows) avail.set(p.product_id, { n: p.n, exp: p.exp });
+    const out: Offer[] = [];
+    for (const d of drafts) {
+      const s = avail.get(d.product_id);
+      if (s && s.n >= d.quantity) { out.push({ itemId: d.id, name: d.name, quantity: d.quantity, available: s.n, expiresAt: s.exp }); s.n -= d.quantity; }
+    }
+    return out;
+  }
+
+  /** Dipanggil setelah tiket dapur dibuat: pakai porsi siap saji yang dipilih, sisanya memotong stok sesuai resep CONFIRMED. */
+  async afterSend(c: PoolClient, a: Actor, order: { id: string; orderNo: string }, drafts: DraftItem[], claimIds: string[]) {
+    await this.sweepExpired(c, a);
+    const claimSet = new Set(claimIds);
+    for (const id of claimSet) if (!drafts.some((d) => d.id === id)) throw badRequest('PORTION_NOT_OFFERED', 'Item tidak ada di antara item yang akan dikirim');
+    for (const d of drafts.filter((x) => claimSet.has(x.id))) await this.claim(c, a, order, d);
+    for (const d of drafts.filter((x) => !claimSet.has(x.id))) await this.consume(c, a, order, d);
+  }
+
+  private async claim(c: PoolClient, a: Actor, order: { id: string; orderNo: string }, d: DraftItem) {
+    const ps = (await c.query<{ id: string; remaining: number }>(
+      `SELECT id, remaining FROM ready_portions WHERE store_id=$1 AND product_id=$2 AND status='HELD' AND remaining>0 AND expires_at > now() ORDER BY expires_at, id FOR UPDATE`,
+      [a.storeId, d.productId])).rows;
+    if (ps.reduce((s, p) => s + p.remaining, 0) < d.quantity) throw conflict('PORTION_UNAVAILABLE', `Porsi siap saji ${d.name} sudah tidak tersedia; kirim tanpa memakai porsi siap saji`);
+    let need = d.quantity;
+    for (const p of ps) {
+      if (need <= 0) break;
+      const take = Math.min(need, p.remaining);
+      await c.query(`UPDATE ready_portions SET remaining = remaining - $2, status = CASE WHEN remaining - $2 = 0 THEN 'USED' ELSE status END WHERE id=$1`, [p.id, take]);
+      await c.query('INSERT INTO portion_claims(portion_id, order_item_id, quantity, claimed_by) VALUES ($1,$2,$3,$4)', [p.id, d.id, take, a.id]);
+      need -= take;
+    }
+    await c.query(`UPDATE kitchen_ticket_items SET status='READY', status_changed_by=$2, status_changed_at=now() WHERE order_item_id=$1`, [d.id, a.id]);
+    await this.audit.log(a, a.storeId, 'recipe.portion_claimed', 'order_item', d.id, { orderId: order.id, orderNo: order.orderNo, product: d.name, quantity: d.quantity }, c);
+  }
+
+  private async consume(c: PoolClient, a: Actor, order: { id: string; orderNo: string }, d: DraftItem) {
+    const lines = (await c.query<{ ingredient_id: string; base_quantity: number }>(
+      `SELECT ri.ingredient_id, ri.base_quantity FROM recipes r JOIN recipe_items ri ON ri.recipe_id=r.id WHERE r.product_id=$1 AND r.store_id=$2 AND r.status='CONFIRMED' ORDER BY ri.ingredient_id`,
+      [d.productId, a.storeId])).rows;
+    for (const l of lines) {
+      const required = Math.round(l.base_quantity * d.quantity * 1000) / 1000;
+      await c.query('INSERT INTO inventory_balances(ingredient_id, store_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [l.ingredient_id, a.storeId]);
+      const bal = (await c.query<{ quantity: number }>('SELECT quantity FROM inventory_balances WHERE ingredient_id=$1 FOR UPDATE', [l.ingredient_id])).rows[0].quantity;
+      const deducted = Math.min(bal, required);
+      if (deducted > 0) {
+        await applyMovement(c, { storeId: a.storeId, ingredientId: l.ingredient_id, kind: 'SALE', delta: -deducted, reason: `Penjualan order #${order.orderNo}`, refType: 'order_item', refId: d.id, by: a.id });
+      }
+      await c.query('INSERT INTO item_consumptions(order_item_id, ingredient_id, required, deducted) VALUES ($1,$2,$3,$4)', [d.id, l.ingredient_id, required, deducted]);
+      if (deducted < required) {
+        await this.audit.log(a, a.storeId, 'recipe.stock_shortfall', 'order_item', d.id, { ingredientId: l.ingredient_id, required, deducted, product: d.name }, c);
+      }
+    }
+  }
+
+  /** Item yang sudah dikirim dibatalkan. `kitchenStatus` = status item di dapur saat pembatalan. */
+  async releaseOnCancel(c: PoolClient, a: Actor, item: { id: string; productId: string; quantity: number; kitchenStatus: string | null; readyAt: string | null }) {
+    const claims = (await c.query<{ id: string; portion_id: string; quantity: number }>(
+      'SELECT id, portion_id, quantity FROM portion_claims WHERE order_item_id=$1 AND released_at IS NULL FOR UPDATE', [item.id])).rows;
+    if (claims.length) {
+      for (const cl of claims) {
+        await c.query(`UPDATE ready_portions SET remaining = remaining + $2,
+                         status = CASE WHEN status='EXPIRED' OR expires_at <= now() THEN 'EXPIRED' ELSE 'HELD' END WHERE id=$1`, [cl.portion_id, cl.quantity]);
+        await c.query('UPDATE portion_claims SET released_at=now() WHERE id=$1', [cl.id]);
+      }
+      await this.audit.log(a, a.storeId, 'recipe.portion_returned', 'order_item', item.id, { quantity: item.quantity }, c);
+      return;
+    }
+    const cons = (await c.query<{ ingredient_id: string; deducted: number; returned: number }>(
+      'SELECT ingredient_id, deducted, returned FROM item_consumptions WHERE order_item_id=$1 FOR UPDATE', [item.id])).rows;
+    if (!cons.length) return;
+    if (item.kitchenStatus === 'READY') {
+      const hold = await this.holdMinutes(c, a.storeId);
+      if (hold > 0) {
+        const p = (await c.query<{ id: string }>(
+          `INSERT INTO ready_portions(store_id, product_id, source_order_item_id, quantity, remaining, ready_at, expires_at, status)
+           VALUES ($1,$2,$3,$4,$4,$5::timestamptz, $5::timestamptz + make_interval(mins => $6),
+                   CASE WHEN $5::timestamptz + make_interval(mins => $6) > now() THEN 'HELD' ELSE 'EXPIRED' END) RETURNING id`,
+          [a.storeId, item.productId, item.id, item.quantity, item.readyAt ?? new Date().toISOString(), hold])).rows[0];
+        await this.audit.log(a, a.storeId, 'recipe.portion_created', 'ready_portion', p.id, { orderItemId: item.id, quantity: item.quantity, holdMinutes: hold }, c);
+      } else {
+        await this.audit.log(a, a.storeId, 'recipe.cooked_item_wasted', 'order_item', item.id, { quantity: item.quantity }, c);
+      }
+      return; // sudah matang: stok tidak dikembalikan
+    }
+    for (const l of cons) {
+      const back = Math.round((l.deducted - l.returned) * 1000) / 1000;
+      if (back <= 0) continue;
+      await applyMovement(c, { storeId: a.storeId, ingredientId: l.ingredient_id, kind: 'SALE_RETURN', delta: back, reason: 'Item dibatalkan sebelum matang', refType: 'order_item', refId: item.id, by: a.id });
+      await c.query('UPDATE item_consumptions SET returned = returned + $3 WHERE order_item_id=$1 AND ingredient_id=$2', [item.id, l.ingredient_id, back]);
+    }
+    await this.audit.log(a, a.storeId, 'recipe.stock_returned', 'order_item', item.id, { quantity: item.quantity }, c);
+  }
+}
+
+const RECIPE_SQL = `
+  SELECT p.id AS "productId", p.name AS "productName", p.is_sample AS "isSample", COALESCE(r.status, 'NONE') AS status, r.confirmed_at AS "confirmedAt",
+         COALESCE((SELECT json_agg(json_build_object('ingredientId', ri.ingredient_id, 'name', i.name, 'unitCode', ri.unit_code, 'quantity', ri.quantity,
+                     'baseQuantity', ri.base_quantity, 'baseUnit', i.base_unit) ORDER BY i.name)
+                     FROM recipe_items ri JOIN ingredients i ON i.id=ri.ingredient_id WHERE ri.recipe_id=r.id), '[]'::json) AS items
+    FROM products p LEFT JOIN recipes r ON r.product_id=p.id
+   WHERE p.store_id=$1 AND p.is_active`;
+
+@ApiTags('recipes')
+@Controller('recipes')
+export class RecipesController {
+  constructor(private readonly db: DbService, private readonly audit: AuditService, private readonly stock: RecipeStockService) {}
+
+  @Get() @RequirePermissions('inventory.view')
+  async list(@CurrentActor() a: Actor) { return (await this.db.query(`${RECIPE_SQL} ORDER BY p.name`, [a.storeId])).rows; }
+
+  @Get('portions') @RequirePermissions('inventory.view')
+  async portions(@CurrentActor() a: Actor) {
+    return this.db.tx(async (c) => {
+      await this.stock.sweepExpired(c, a);
+      return (await c.query(
+        `SELECT rp.id, p.name AS "productName", rp.quantity, rp.remaining, rp.ready_at AS "readyAt", rp.expires_at AS "expiresAt", rp.status
+           FROM ready_portions rp JOIN products p ON p.id=rp.product_id WHERE rp.store_id=$1 ORDER BY rp.created_at DESC LIMIT 50`, [a.storeId])).rows;
+    });
+  }
+
+  @Get('settings') @RequirePermissions('inventory.view')
+  async settings(@CurrentActor() a: Actor) {
+    const r = (await this.db.query<{ m: number }>('SELECT ready_portion_hold_minutes AS m FROM stores WHERE id=$1', [a.storeId])).rows[0];
+    return { readyPortionHoldMinutes: r.m };
+  }
+
+  @Put('settings') @RequirePermissions('inventory.approve')
+  async setSettings(@CurrentActor() a: Actor, @Body() dto: HoldDto) {
+    return this.db.tx(async (c) => {
+      const old = (await c.query<{ m: number }>('SELECT ready_portion_hold_minutes AS m FROM stores WHERE id=$1 FOR UPDATE', [a.storeId])).rows[0].m;
+      await c.query('UPDATE stores SET ready_portion_hold_minutes=$2 WHERE id=$1', [a.storeId, dto.readyPortionHoldMinutes]);
+      await this.audit.log(a, a.storeId, 'recipe.hold_setting_changed', 'store', a.storeId, { from: old, to: dto.readyPortionHoldMinutes }, c);
+      return { readyPortionHoldMinutes: dto.readyPortionHoldMinutes };
+    });
+  }
+
+  @Put(':productId') @RequirePermissions('inventory.manage')
+  async save(@CurrentActor() a: Actor, @Param('productId', ParseUUIDPipe) productId: string, @Body() dto: RecipeDto) {
+    if (new Set(dto.items.map((i) => i.ingredientId)).size !== dto.items.length) throw badRequest('DUPLICATE_INGREDIENT', 'Satu bahan hanya boleh muncul sekali dalam resep');
+    return this.db.tx(async (c) => {
+      const p = (await c.query('SELECT 1 FROM products WHERE id=$1 AND store_id=$2', [productId, a.storeId])).rows[0];
+      if (!p) throw notFound('Produk');
+      const r = (await c.query<{ id: string }>(
+        `INSERT INTO recipes(store_id, product_id) VALUES ($1,$2)
+         ON CONFLICT (product_id) DO UPDATE SET status='DRAFT', confirmed_by=NULL, confirmed_at=NULL, updated_at=now() RETURNING id`, [a.storeId, productId])).rows[0];
+      await c.query('DELETE FROM recipe_items WHERE recipe_id=$1', [r.id]);
+      for (const it of dto.items) {
+        const b = await toBase(c, a.storeId, it.ingredientId, it.unitCode, it.quantity);
+        await c.query('INSERT INTO recipe_items(recipe_id, ingredient_id, unit_code, quantity, factor_to_base, base_quantity) VALUES ($1,$2,$3,$4,$5,$6)',
+          [r.id, it.ingredientId, b.unit, it.quantity, b.factor, b.baseQty]);
+      }
+      await this.audit.log(a, a.storeId, 'recipe.saved', 'recipe', r.id, { productId, lines: dto.items.length }, c);
+      return (await c.query(`${RECIPE_SQL} AND p.id=$2`, [a.storeId, productId])).rows[0];
+    });
+  }
+
+  @Post(':productId/confirm') @HttpCode(200) @RequirePermissions('inventory.approve')
+  async confirm(@CurrentActor() a: Actor, @Param('productId', ParseUUIDPipe) productId: string) {
+    return this.db.tx(async (c) => {
+      const r = (await c.query<{ id: string; n: number }>(
+        `SELECT r.id, (SELECT count(*) FROM recipe_items WHERE recipe_id=r.id)::int AS n FROM recipes r WHERE r.product_id=$1 AND r.store_id=$2 FOR UPDATE`, [productId, a.storeId])).rows[0];
+      if (!r) throw notFound('Resep');
+      if (r.n === 0) throw badRequest('RECIPE_EMPTY', 'Resep belum punya bahan');
+      await c.query(`UPDATE recipes SET status='CONFIRMED', confirmed_by=$2, confirmed_at=now(), updated_at=now() WHERE id=$1`, [r.id, a.id]);
+      await this.audit.log(a, a.storeId, 'recipe.confirmed', 'recipe', r.id, { productId }, c);
+      return (await c.query(`${RECIPE_SQL} AND p.id=$2`, [a.storeId, productId])).rows[0];
+    });
+  }
+
+  @Post(':productId/unconfirm') @HttpCode(200) @RequirePermissions('inventory.approve')
+  async unconfirm(@CurrentActor() a: Actor, @Param('productId', ParseUUIDPipe) productId: string) {
+    return this.db.tx(async (c) => {
+      const r = (await c.query<{ id: string }>(`UPDATE recipes SET status='DRAFT', confirmed_by=NULL, confirmed_at=NULL, updated_at=now() WHERE product_id=$1 AND store_id=$2 RETURNING id`, [productId, a.storeId])).rows[0];
+      if (!r) throw notFound('Resep');
+      await this.audit.log(a, a.storeId, 'recipe.unconfirmed', 'recipe', r.id, { productId }, c);
+      return (await c.query(`${RECIPE_SQL} AND p.id=$2`, [a.storeId, productId])).rows[0];
+    });
+  }
+}
+
+@Module({ controllers: [RecipesController], providers: [RecipeStockService], exports: [RecipeStockService] })
+export class RecipesModule {}
