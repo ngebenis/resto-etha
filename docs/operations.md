@@ -6,8 +6,8 @@ cd deploy && cp .env.example .env     # isi semua nilai change_me
 docker compose up -d --build
 docker compose run --rm api node dist/db/cli.js seed   # sekali; membuat user owner dari SEED_OWNER_PASSWORD
 ```
-> Compose **belum diuji** di lingkungan pengembangan. Uji pada server sebenarnya sebelum dipakai. Jalur non-Docker
-> (`node dist/db/cli.js up && node dist/main.js` dengan `NODE_ENV=production`) sudah diuji.
+> Compose sudah diuji build + jalan penuh + backup/restore di lingkungan pengembangan (lihat `docs/deployment.md`), tetapi
+> **belum di server restoran sebenarnya**. Jalur non-Docker (`node dist/db/cli.js up && node dist/main.js` dengan `NODE_ENV=production`) juga sudah diuji.
 
 - PostgreSQL tidak dipublikasikan ke host. API 3000, POS 8080, KDS 8081, Admin 8082 — batasi di firewall ke LAN.
 - Production menolak start bila `JWT_*_SECRET` default atau `CORS_ORIGINS=*`.

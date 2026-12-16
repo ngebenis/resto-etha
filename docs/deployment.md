@@ -1,0 +1,56 @@
+# Deployment (Docker Compose, server lokal)
+
+Terakhir diuji: build semua image, `up`, seed, akses lewat browser, backup (biasa dan terenkripsi), restore, restart, dan penolakan konfigurasi lemah.
+**Belum diuji di server restoran sebenarnya, di jaringan/perangkat nyata, dan tanpa internet sama sekali** (build pertama butuh internet untuk menarik image dan paket npm).
+
+## Persyaratan server
+Docker Engine + plugin Compose v2, ±3 GB disk untuk image, RAM ≥ 2 GB. IP server di LAN sebaiknya tetap (reservasi DHCP).
+
+## Pasang
+```bash
+cd deploy
+cp .env.example .env        # isi SEMUA nilai change_me
+docker compose up -d --build
+docker compose run --rm api node dist/db/cli.js seed   # sekali
+```
+- Buat rahasia: `openssl rand -base64 36` (dua nilai berbeda untuk `JWT_ACCESS_SECRET` dan `JWT_REFRESH_SECRET`; minimal 32 karakter).
+- `CORS_ORIGINS` = alamat POS/KDS/Admin yang dipakai browser, mis. `http://192.168.1.10:8080,http://192.168.1.10:8081,http://192.168.1.10:8082`.
+- API menjalankan migrasi otomatis saat start. Seed production hanya membuat 17 meja, area, stasiun, role, satuan, dan user `owner` (tanpa menu, harga, atau user demo). Menu diisi lewat admin.
+- Login pertama: `owner` + `SEED_OWNER_PASSWORD`, lalu ganti password.
+
+## Layanan dan port
+| Layanan | Port host | Catatan |
+|---|---|---|
+| `api` | 3000 | `/api/v1/health`; Swagger mati di production |
+| `pos` | 8080 | tablet kasir |
+| `kds` | 8081 | layar dapur |
+| `admin` | 8082 | batasi di firewall ke jaringan admin |
+| `postgres` | tidak dipublikasikan | hanya jaringan internal compose |
+| `backup` | - | `pg_dump` terjadwal ke `deploy/backups/`, diverifikasi setelah dibuat |
+
+Log tiap container dirotasi (maks 5 × 10 MB). Backup berjalan tiap `BACKUP_INTERVAL_SECONDS` (default 86400) dan menyimpan `BACKUP_RETENTION_DAYS` hari (default 14). Isi `BACKUP_ENCRYPT_PASSPHRASE` untuk enkripsi AES-256 dan **simpan frasa di tempat terpisah**: tanpa frasa, backup tidak bisa dibuka.
+**Salin `deploy/backups/` secara berkala ke media atau host lain.** Backup di server yang sama tidak melindungi dari kerusakan server.
+
+## Restore (uji berkala)
+`scripts/restore.sh <file> <nama_db_baru>` memulihkan ke database **baru** dan menolak menimpa database yang ada. Dari host Docker:
+```bash
+cd deploy
+docker compose run --rm -T -v "$(pwd)/../scripts/restore.sh:/restore.sh:ro" --entrypoint bash \
+  -e BACKUP_ENCRYPT_PASSPHRASE='frasa-anda' backup /restore.sh /backups/resto_etha-XXXX.dump.enc resto_restore
+docker compose exec postgres psql -U "$POSTGRES_USER" -d resto_restore -c 'select count(*) from orders'
+```
+Untuk benar-benar memakai hasil restore: hentikan `api`, arahkan `POSTGRES_DB` ke database hasil restore atau ganti nama database lama, lalu jalankan `api` kembali. Lakukan ini hanya setelah memeriksa isinya.
+
+## Upgrade dan rollback
+```bash
+git pull && cd deploy && docker compose build && docker compose up -d     # migrasi baru otomatis
+```
+Sebelum upgrade: jalankan backup manual (`docker compose exec backup bash /backup.sh`) dan simpan salinannya di luar server. Rollback kode = checkout versi sebelumnya + build; rollback skema memakai file `.down.sql` hanya bila tidak ada data baru (beberapa migrasi menolak rollback bila sudah ada data, sengaja). Jika ragu, pulihkan dari backup ke database baru.
+
+## Temuan dari uji deployment
+- Servis backup lama memasang paket (`apk add`) saat start, sehingga gagal berulang tanpa internet. Sekarang memakai image `postgres:16` (Debian) yang sudah membawa `bash`/`openssl`/`pg_dump`, tanpa instalasi saat jalan.
+- Docker Compose tidak punya rotasi log bawaan; sudah ditambahkan.
+- Penolakan konfigurasi production (secret < 32 karakter, `CORS_ORIGINS=*`) terbukti menghentikan container.
+
+## Belum
+TLS/HTTPS di LAN (pilihan sertifikat belum diputuskan), reverse proxy tunggal, pemantauan disk/service, uji upgrade antar versi pada data nyata, dan pengujian tanpa internet dari awal (image harus sudah ada di server).

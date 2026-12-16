@@ -1,0 +1,9 @@
+# Image backup: pg_dump + verifikasi + retensi (scripts/backup.sh).
+# Memakai image Debian karena sudah membawa bash, openssl, pg_dump, dan pg_restore: tidak ada instalasi paket
+# saat build maupun saat jalan, jadi backup tetap berjalan di LAN restoran tanpa internet. Versi mayor harus sama dengan server (16).
+FROM postgres:16
+COPY scripts/backup.sh /backup.sh
+RUN chmod +x /backup.sh
+ENV BACKUP_DIR=/backups
+VOLUME /backups
+ENTRYPOINT ["/bin/sh", "-c", "while true; do bash /backup.sh || echo \"BACKUP GAGAL $(date -Iseconds)\" >&2; sleep ${BACKUP_INTERVAL_SECONDS:-86400}; done"]
