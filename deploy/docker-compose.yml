@@ -35,8 +35,9 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS}
       APP_TIMEZONE: ${APP_TIMEZONE}
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
+      SEED_DEMO: ${SEED_DEMO:-false}
       TRUST_PROXY: ${TRUST_PROXY:-0}
-    ports: ["3000:3000"]
+    ports: ["${BIND_ADDR}:3000:3000"]
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
@@ -45,17 +46,17 @@ services:
     logging: *logging
     build: { context: .., dockerfile: deploy/Dockerfile.web, args: { APP: pos } }
     restart: unless-stopped
-    ports: ["8080:80"]
+    ports: ["${BIND_ADDR}:8085:80"]
   kds:
     logging: *logging
     build: { context: .., dockerfile: deploy/Dockerfile.web, args: { APP: kds } }
     restart: unless-stopped
-    ports: ["8081:80"]
+    ports: ["${BIND_ADDR}:8086:80"]
   admin:
     logging: *logging
     build: { context: .., dockerfile: deploy/Dockerfile.web, args: { APP: admin } }
     restart: unless-stopped
-    ports: ["8082:80"]   # batasi ke jaringan admin/LAN; jangan diekspos ke internet
+    ports: ["${BIND_ADDR}:8087:80"]   # batasi ke jaringan admin/LAN; jangan diekspos ke internet
   backup:
     logging: *logging
     build: { context: .., dockerfile: deploy/Dockerfile.backup }
