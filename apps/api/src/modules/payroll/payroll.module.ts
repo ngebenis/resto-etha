@@ -15,7 +15,7 @@ import { DbService } from '../../db/db.service';
  *  - Setengah hari: tetap dibayar upah 1 hari penuh, tetapi uang makan hanya 1x.
  *  - Uang makan: per kali makan (siang dan sore); hari penuh = 2x.
  *  - TIDAK ada uang lembur.
- *  - Bonus Sabtu/Minggu: SUKARELA untuk semua karyawan, tanpa rumus; dicatat manual (nominal bebas) pada hari Sabtu/Minggu.
+ *  - Bonus Sabtu/Minggu: SUKARELA untuk karyawan yang HADIR pada hari itu, tanpa rumus; dicatat manual (nominal bebas).
  *  - Bonus ekstra harian (opsional, wajib catatan) dan bonus per pekerjaan ekstra (untuk yang berhak).
  *  - Pembayaran harian: satu pembayaran melunasi semua item belum dibayar milik karyawan sampai tanggal tertentu.
  * Nominal tidak pernah di-seed; manajer mengisinya per karyawan.
@@ -230,6 +230,7 @@ export class PayrollService {
         const emp = (await c.query<{ is_active: boolean }>('SELECT is_active FROM employees WHERE id=$1 AND store_id=$2', [it.employeeId, a.storeId])).rows[0];
         if (!emp) throw notFound('Karyawan');
         if (!emp.is_active) throw conflict('EMPLOYEE_INACTIVE', 'Karyawan nonaktif');
+        if (!(await c.query(`SELECT 1 FROM attendance_days WHERE employee_id=$1 AND work_date=$2 AND status='ACTIVE'`, [it.employeeId, date])).rows[0]) throw conflict('NOT_PRESENT', 'Bonus akhir pekan hanya untuk karyawan yang hadir pada hari itu');
         try {
           await c.query(`INSERT INTO extra_job_bonuses(id, store_id, employee_id, work_date, description, amount, kind, recorded_by) VALUES ($1,$2,$3,$4,'Bonus akhir pekan (sukarela)',$5,'WEEKEND',$6)`,
             [it.id, a.storeId, it.employeeId, date, it.amount, a.id]);

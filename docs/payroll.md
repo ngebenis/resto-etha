@@ -4,7 +4,7 @@ Aturan dari owner (revisi terakhir menggantikan versi sebelumnya):
 - **Upah harian** per hari hadir. **Tidak ada kasbon.** **Tidak ada uang lembur.**
 - **Uang makan** tiap hari: siang dan sore, jadi **hari penuh = 2x**.
 - **Setengah hari**: upah **1 hari penuh**, uang makan hanya **1x**.
-- **Bonus Sabtu/Minggu**: tanpa rumus, **sukarela**, diberikan kepada semua karyawan karena akhir pekan lebih ramai. Dicatat manual (nominal bebas).
+- **Bonus Sabtu/Minggu**: tanpa rumus, **sukarela**, diberikan kepada karyawan yang hadir karena akhir pekan lebih ramai. Dicatat manual (nominal bebas).
 - Bonus ekstra harian (opsional, wajib catatan) dan bonus per pekerjaan ekstra untuk yang berhak.
 Pajak (PPN/PB1) dan service charge **default nonaktif** (0%).
 
@@ -13,7 +13,7 @@ Pajak (PPN/PB1) dan service charge **default nonaktif** (0%).
 |---|---|
 | Karyawan | Nama, jabatan, **upah harian**, **uang makan per kali makan**. Tidak ada nominal bawaan |
 | Absensi | Satu baris = satu hari hadir. `day_type` FULL/HALF, `meal_count` 0-2 (default FULL 2, HALF 1). Upah dan uang makan di-**snapshot** saat dicatat. Setengah hari tetap upah penuh. Mengubah jenis hari tanpa menyebut jumlah makan mereset makan (HALF 1, FULL 2). Yang makan siang atau sore tidak dicatat, hanya jumlahnya |
-| Bonus Sabtu/Minggu | `POST /weekend-bonuses`: tanggal harus Sabtu/Minggu (bukan masa depan), nominal bebas per orang, satu per karyawan per hari (`ALREADY_GIVEN`), idempoten per id, bisa dibatalkan sebelum dibayar. UI: daftar semua karyawan aktif, kosongkan nominal bagi yang tidak diberi (tidak harus hadir pada hari itu) |
+| Bonus Sabtu/Minggu | `POST /weekend-bonuses`: tanggal harus Sabtu/Minggu (bukan masa depan), nominal bebas per orang, satu per karyawan per hari (`ALREADY_GIVEN`), idempoten per id, bisa dibatalkan sebelum dibayar. Hanya untuk karyawan yang **tercatat hadir** pada tanggal itu (`NOT_PRESENT` bila tidak); UI menampilkan yang hadir saja, kosongkan nominal bagi yang tidak diberi |
 | Bonus harian | Opsional per hari hadir, **wajib catatan** |
 | Bonus pekerjaan ekstra | Karyawan, tanggal, pekerjaan, nominal (`kind=EXTRA_JOB`) |
 | Pembayaran | Satu pembayaran melunasi semua item belum dibayar satu karyawan sampai tanggal tertentu. Total = upah + uang makan + bonus Sabtu/Minggu + bonus harian + bonus ekstra |
@@ -33,7 +33,7 @@ Migrasi `0008_payroll_meals` mengganti kolom `weekend_bonus` (otomatis) dengan u
 Menurut **tanggal kerja**: hari, setengah hari, upah, uang makan, bonus Sabtu/Minggu, bonus harian, bonus ekstra, total, dibayar, belum dibayar. Kas keluar menurut tanggal bayar tercantum terpisah. Tidak dicampur ke pengeluaran atau penjualan.
 
 ## Asumsi yang perlu dikonfirmasi
-1. Bonus Sabtu/Minggu ditawarkan untuk **semua karyawan aktif** (tidak harus hadir); yang nominalnya dikosongkan tidak diberi.
+1. Bonus Sabtu/Minggu hanya untuk karyawan yang hadir (dikonfirmasi owner); yang nominalnya dikosongkan tidak diberi.
 2. Uang makan **per orang** (nominal per kali makan) dan bisa berbeda antar karyawan.
 3. Hari dihitung menurut kalender toko (Asia/Jakarta).
 4. Upah/makan dari laci mengurangi kas seharusnya shift.

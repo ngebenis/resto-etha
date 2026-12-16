@@ -137,8 +137,11 @@ function Attendance({ canManage }: { canManage: boolean }) {
 }
 
 function Weekend({ canManage }: { canManage: boolean }) {
-  const [emps] = useLoad<Employee[]>('/employees');
+  const [allEmps] = useLoad<Employee[]>('/employees');
   const [date, setDate] = useState(lastWeekend());
+  const [att] = useLoad<Att[]>(`/attendance?from=${date}&to=${date}`);
+  const presentIds = new Set((att ?? []).filter((a) => a.status === 'ACTIVE').map((a) => a.employeeId));
+  const emps = allEmps?.filter((e) => presentIds.has(e.id));
   const [list, load] = useLoad<Extra[]>(`/extra-bonuses?from=${date}&to=${date}`);
   const act = useAct(load);
   const [amt, setAmt] = useState<Record<string, string>>({});
@@ -147,12 +150,13 @@ function Weekend({ canManage }: { canManage: boolean }) {
   const todo = (emps ?? []).filter((e) => !given.has(e.fullName) && money(amt[e.id] ?? '') > 0);
   return (
     <div>
-      <p className="mb-2 text-sm text-slate-600">Bonus sukarela untuk semua karyawan pada hari Sabtu/Minggu. Tidak ada rumus: isi nominal per orang (kosong = tidak diberi).</p>
+      <p className="mb-2 text-sm text-slate-600">Bonus sukarela untuk karyawan yang hadir pada hari Sabtu/Minggu itu. Tidak ada rumus: isi nominal per orang (kosong = tidak diberi).</p>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-sm"><label htmlFor="wk-date">Tanggal</label>
         <input id="wk-date" type="date" className={input} max={today()} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
         {!isWeekend(date) && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-xs text-rose-900">Bukan Sabtu/Minggu</span>}
         {canManage && <><input aria-label="Nominal sama untuk semua" className={`${input} w-44`} placeholder="Nominal sama (Rp)" inputMode="numeric" value={all} onChange={(e) => setAll(e.target.value)} />
           <button className="btn btn-ghost !min-h-9 !px-3" disabled={money(all) < 1} onClick={() => setAmt(Object.fromEntries((emps ?? []).map((e) => [e.id, String(money(all))])))}>Isi semua</button></>}</div>
+      {emps?.length === 0 && <p className="p-3 text-slate-500">Belum ada karyawan yang tercatat hadir pada tanggal ini (catat di tab Absensi).</p>}
       <ul className="divide-y divide-slate-100">
         {emps?.map((e) => {
           const g = given.get(e.fullName);

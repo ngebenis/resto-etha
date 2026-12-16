@@ -120,7 +120,9 @@ describe('absensi, upah harian, uang makan, setengah hari', () => {
 
 describe('bonus Sabtu/Minggu sukarela', () => {
   it('hanya Sabtu/Minggu; nominal bebas per orang; satu per orang per hari; idempoten; bisa dibatalkan sebelum dibayar', async () => {
-    const a = await emp('Budi'); const b = await emp('Siti');
+    const a = await emp('Budi'); const b = await emp('Siti'); const c = await emp('Tono');
+    await hadir(a.id, SAT); await hadir(b.id, SAT);
+    expect((await mgr.post('/weekend-bonuses', { date: SAT, items: [{ id: randomUUID(), employeeId: c.id, amount: 5000 }] })).body.error.code).toBe('NOT_PRESENT');
     const items = [{ id: randomUUID(), employeeId: a.id, amount: 20000 }, { id: randomUUID(), employeeId: b.id, amount: 10000 }];
     expect((await mgr.post('/weekend-bonuses', { date: MON, items })).body.error.code).toBe('NOT_WEEKEND');
     expect((await mgr.post('/weekend-bonuses', { date: '2999-01-06', items })).body.error.code).toBe('DATE_IN_FUTURE');
@@ -133,7 +135,7 @@ describe('bonus Sabtu/Minggu sukarela', () => {
     expect((await mgr.post('/weekend-bonuses', { date: SAT, items })).status).toBe(200); // kirim ulang, id sama
     expect((await pool.query(`SELECT count(*)::int n FROM extra_job_bonuses WHERE kind='WEEKEND'`)).rows[0].n).toBe(2);
     expect((await mgr.post('/weekend-bonuses', { date: SAT, items: [{ id: randomUUID(), employeeId: a.id, amount: 5000 }] })).body.error.code).toBe('ALREADY_GIVEN');
-    expect((await mgr.get('/payroll/due')).body.data.rows.find((x: { fullName: string }) => x.fullName === 'Budi')).toMatchObject({ days: 0, weekend: 20000, extra: 0, total: 20000 });
+    expect((await mgr.get('/payroll/due')).body.data.rows.find((x: { fullName: string }) => x.fullName === 'Budi')).toMatchObject({ days: 1, wage: 100000, weekend: 20000, extra: 0, total: 120000 });
     expect((await mgr.post(`/extra-bonuses/${items[0].id}/cancel`, { reason: 'salah input' })).body.data.status).toBe('CANCELLED');
     expect((await mgr.post('/weekend-bonuses', { date: SAT, items: [{ id: randomUUID(), employeeId: a.id, amount: 5000 }] })).status).toBe(200); // bisa dicatat ulang setelah batal
     expect((await pool.query(`SELECT count(*)::int n FROM audit_logs WHERE action='weekend_bonus.given'`)).rows[0].n).toBe(3);
