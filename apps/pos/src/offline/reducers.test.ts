@@ -32,3 +32,9 @@ test('item yang sudah dikirim tidak bisa diubah/dibatalkan offline', () => {
   assert.throws(() => withItemUpdate(sent, 'i1', { quantity: 5 }, calc));
   assert.throws(() => withDraftCancelled(sent, 'i1', calc));
 });
+
+test('item dengan modifier menyimpan snapshot dan harga satuan termasuk selisih', () => {
+  const o = withItem(newLocalOrder('abcd-2', 't1', 4), { id: 'i2', productId: 'p2', name: 'Cumi', unitPrice: 47000, quantity: 1, modifiers: [{ id: 'm1', name: 'Pedas', priceDelta: 2000 }] }, calc);
+  assert.deepEqual(o.items[0].modifiers, [{ id: 'm1', name: 'Pedas', priceDelta: 2000 }]);
+  assert.equal(withItemUpdate(o, 'i2', { quantity: 2 }, calc).total, 94000);
+});

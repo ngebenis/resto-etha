@@ -19,6 +19,7 @@ export function OrderScreen({ orderId, onBack, onSwitch }: { orderId: string; on
   const [busy, setBusy] = useState(false);
   const [offlineView, setOfflineView] = useState(false);
   const [catStale, setCatStale] = useState(false);
+  const [picking, setPicking] = useState<string | null>(null);
   const [modal, setModal] = useState<null | 'pay' | 'move' | 'split' | 'merge' | 'cancel' | 'refund' | 'reprint' | { cancelItem: OrderItem } | { note: OrderItem }>(null);
 
   const load = useCallback(async () => {
@@ -51,7 +52,11 @@ export function OrderScreen({ orderId, onBack, onSwitch }: { orderId: string; on
   const live = order.items.filter((i) => i.status !== 'CANCELLED');
   const drafts = live.filter((i) => i.status === 'DRAFT');
 
-  const addProduct = (productId: string) => act(() => data.addProduct(order, productId));
+  const addProduct = (productId: string, modifierIds: string[] = []) => act(() => data.addProduct(order, productId, modifierIds));
+  const tapProduct = (productId: string) => {
+    if (data.groupsFor(catalog, productId).length) setPicking(productId);
+    else void addProduct(productId);
+  };
   const changeQty = (i: OrderItem, d: number) => act(() => data.setQty(order, i, i.quantity + d));
 
   const checkoutAndPay = async () => { const o = await actOnline(() => api.post<Order>(`/orders/${orderId}/checkout`)); if (o) setModal('pay'); };
@@ -79,7 +84,7 @@ export function OrderScreen({ orderId, onBack, onSwitch }: { orderId: string; on
         <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-2 gap-3 overflow-y-auto lg:grid-cols-3">
           {!catalog && <p className="col-span-full text-slate-500">Memuat menu…</p>}
           {products.map((p) => (
-            <button key={p.id} disabled={!editable || busy || !p.isAvailable} onClick={() => addProduct(p.id)}
+            <button key={p.id} disabled={!editable || busy || !p.isAvailable} onClick={() => tapProduct(p.id)}
               className="card flex min-h-24 flex-col items-start justify-between p-3 text-left transition active:scale-95 disabled:opacity-40">
               <span className="text-lg font-semibold leading-tight">{p.name}</span>
               <span className="text-sky-800">{formatRupiah(p.price)}{p.isSample && <em className="ml-1 text-xs text-amber-700">(contoh)</em>}</span>
@@ -184,6 +189,10 @@ export function OrderScreen({ orderId, onBack, onSwitch }: { orderId: string; on
       {modal === 'reprint' && (
         <TextPrompt title="Cetak ulang struk" label="Alasan (struk akan bertanda SALINAN dan dicatat di audit)" confirmText="Cetak ulang" onClose={() => setModal(null)}
           onSubmit={async (reason) => { try { await api.post('/print-jobs/receipt', { orderId, reason }); notify('Struk salinan dikirim ke printer'); setModal(null); } catch (e) { fail(e); } }} />
+      )}
+      {picking && catalog && (
+        <ModifierPicker product={catalog.products.find((p) => p.id === picking)!} groups={data.groupsFor(catalog, picking)}
+          onClose={() => setPicking(null)} onConfirm={(ids) => { const id = picking; setPicking(null); void addProduct(id, ids); }} />
       )}
       {modal === 'refund' && <RefundModal order={order} onClose={() => setModal(null)} onDone={() => { setModal(null); void load(); }} />}
       {modal === 'split' && <SplitModal order={order} onClose={() => setModal(null)} onDone={(n) => { setModal(null); notify(`Tagihan baru #${n} dibuat di meja yang sama`); void load(); }} />}
@@ -304,5 +313,46 @@ function ReceiptPrint({ orderId, tick, canReprint, onReprint }: { orderId: strin
       ) : <p className="text-sm text-slate-500">Struk belum dicetak (belum ada printer struk aktif atau belum dikirim).</p>}
       {canReprint && <button className="btn btn-ghost w-full" onClick={onReprint}>🖨 Cetak ulang struk</button>}
     </div>
+  );
+}
+
+function ModifierPicker({ product, groups, onClose, onConfirm }: {
+  product: Catalog['products'][number]; groups: ReturnType<typeof data.groupsFor>; onClose: () => void; onConfirm: (ids: string[]) => void;
+}) {
+  const [sel, setSel] = useState<Record<string, string[]>>({});
+  const toggle = (g: (typeof groups)[number], id: string) => setSel((s) => {
+    const cur = s[g.id] ?? [];
+    if (cur.includes(id)) return { ...s, [g.id]: cur.filter((x) => x !== id) };
+    if (g.maxSelect === 1) return { ...s, [g.id]: [id] };
+    if (cur.length >= g.maxSelect) return s;
+    return { ...s, [g.id]: [...cur, id] };
+  });
+  const ids = groups.flatMap((g) => sel[g.id] ?? []);
+  const delta = groups.flatMap((g) => g.modifiers).filter((m) => ids.includes(m.id)).reduce((t, m) => t + m.priceDelta, 0);
+  const ok = groups.every((g) => (sel[g.id]?.length ?? 0) >= g.minSelect);
+  return (
+    <Modal title={product.name} onClose={onClose}>
+      <div className="space-y-4">
+        {groups.map((g) => (
+          <fieldset key={g.id}>
+            <legend className="mb-1 font-semibold">{g.name} <span className="text-sm font-normal text-slate-500">{g.minSelect > 0 ? `wajib pilih ${g.minSelect === g.maxSelect ? g.minSelect : `${g.minSelect}–${g.maxSelect}`}` : `opsional, maks ${g.maxSelect}`}</span></legend>
+            <div className="grid grid-cols-2 gap-2">
+              {g.modifiers.map((m) => {
+                const on = (sel[g.id] ?? []).includes(m.id);
+                return (
+                  <button key={m.id} type="button" role={g.maxSelect === 1 ? 'radio' : 'checkbox'} aria-checked={on} onClick={() => toggle(g, m.id)}
+                    className={`btn !justify-between ${on ? 'btn-primary' : 'btn-ghost'}`}>
+                    <span>{on ? '✓ ' : ''}{m.name}</span>{m.priceDelta !== 0 && <span className="text-sm">{m.priceDelta > 0 ? '+' : '−'}{formatRupiah(Math.abs(m.priceDelta))}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+        ))}
+        <button className="btn btn-primary w-full" disabled={!ok} onClick={() => onConfirm(ids)}>
+          {ok ? `Tambah · ${formatRupiah(product.price + delta)}` : 'Lengkapi pilihan wajib'}
+        </button>
+      </div>
+    </Modal>
   );
 }

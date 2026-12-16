@@ -60,4 +60,23 @@ describe('master modifier', () => {
     expect((await kasir.post(`/orders/${orderId}/items`, { items: [{ id: randomUUID(), productId: pid, quantity: 1, modifierIds: [pedas.id] }] })).body.error.code).toBe('MODIFIER_INVALID');
     expect((await pool.query(`SELECT count(*)::int n FROM audit_logs WHERE action LIKE 'menu.modifier%' OR action='menu.product.modifier_groups_set'`)).rows[0].n).toBeGreaterThanOrEqual(5);
   });
+
+  it('antrean offline (sync) dengan modifier: harga & snapshot benar; modifier wajib yang kosong ditolak', async () => {
+    const g = (await mgr.post('/menu/modifier-groups', { name: 'Level Pedas', minSelect: 1, maxSelect: 1 })).body.data;
+    const pedas = (await mgr.post(`/menu/modifier-groups/${g.id}/modifiers`, { name: 'Pedas', priceDelta: 2000 })).body.data.modifiers[0];
+    const pid = await productId('Cumi Saus Padang');
+    await mgr.put(`/menu/products/${pid}/modifier-groups`, { groupIds: [g.id] });
+    const orderId = randomUUID(); const i1 = randomUUID(); const i2 = randomUUID();
+    const mk = (type: string, entityId: string, payload: object) => ({ operationId: randomUUID(), type, entityId, payload, createdAtDevice: new Date().toISOString() });
+    const r = await kasir.post('/sync/push', { operations: [
+      mk('ORDER_OPEN', orderId, { id: orderId, tableId: await tableId(4) }),
+      mk('ITEM_ADD', i1, { orderId, items: [{ id: i1, productId: pid, quantity: 2, seenPrice: 45000, modifierIds: [pedas.id] }] }),
+      mk('ITEM_ADD', i2, { orderId, items: [{ id: i2, productId: pid, quantity: 1, seenPrice: 45000 }] }),
+    ] });
+    expect(r.body.data.results.map((x: { status: string }) => x.status)).toEqual(['APPLIED', 'APPLIED', 'REJECTED']);
+    expect(r.body.data.results[2].code).toBe('MODIFIER_REQUIRED');
+    const o = (await kasir.get(`/orders/${orderId}`)).body.data;
+    expect(o.subtotal).toBe(94000);
+    expect(o.items[0].modifiers).toEqual([expect.objectContaining({ name: 'Pedas', priceDelta: 2000 })]);
+  });
 });

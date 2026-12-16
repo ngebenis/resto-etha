@@ -101,15 +101,27 @@ async function mutate(order: Order, op: OpDef, onlineCall: () => Promise<Order>,
   return queue(cur, op, reduce(cur, await calc()));
 }
 
-export async function addProduct(order: Order, productId: string): Promise<Order> {
-  const existing = order.items.find((i) => i.productId === productId && i.status === 'DRAFT' && !i.note);
+/** Grup modifier yang berlaku untuk produk (dari katalog tersimpan). */
+export function groupsFor(catalog: Catalog | null | undefined, productId: string) {
+  return (catalog?.modifierGroups ?? []).filter((g) => g.productIds.includes(productId) && g.modifiers.length > 0);
+}
+
+const sameMods = (a: { id: string }[], ids: string[]) => a.length === ids.length && [...a.map((m) => m.id)].sort().join() === [...ids].sort().join();
+
+export async function addProduct(order: Order, productId: string, modifierIds: string[] = []): Promise<Order> {
+  const existing = order.items.find((i) => i.productId === productId && i.status === 'DRAFT' && !i.note && sameMods(i.modifiers, modifierIds));
   if (existing) return setQty(order, existing, existing.quantity + 1);
   const p = await product(productId);
+  const { catalog } = await loadCatalog();
+  const mods = groupsFor(catalog, productId).flatMap((g) => g.modifiers).filter((m) => modifierIds.includes(m.id))
+    .map((m) => ({ id: m.id, name: m.name, priceDelta: m.priceDelta }));
   const itemId = uuid();
+  const unitPrice = p.price + mods.reduce((s, m) => s + m.priceDelta, 0);
+  const body = modifierIds.length ? { modifierIds } : {};
   return mutate(order,
-    { type: 'ITEM_ADD', entityId: itemId, payload: { orderId: order.id, items: [{ id: itemId, productId, quantity: 1, seenPrice: p.price }] } },
-    () => api.post<Order>(`/orders/${order.id}/items`, { items: [{ id: itemId, productId, quantity: 1 }] }),
-    (o, c) => withItem(o, { id: itemId, productId, name: p.name, unitPrice: p.price, quantity: 1 }, c));
+    { type: 'ITEM_ADD', entityId: itemId, payload: { orderId: order.id, items: [{ id: itemId, productId, quantity: 1, seenPrice: p.price, ...body }] } },
+    () => api.post<Order>(`/orders/${order.id}/items`, { items: [{ id: itemId, productId, quantity: 1, ...body }] }),
+    (o, c) => withItem(o, { id: itemId, productId, name: p.name, unitPrice, quantity: 1, modifiers: mods }, c));
 }
 
 export function setQty(order: Order, item: OrderItem, quantity: number): Promise<Order> {

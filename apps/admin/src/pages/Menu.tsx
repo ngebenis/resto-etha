@@ -68,7 +68,7 @@ function Modifiers({ cat, groups, can, act }: { cat: Catalog; groups: ModifierGr
         <label className="text-sm">Maks pilih<input className="inp block w-20" inputMode="numeric" value={ng.max} onChange={(e) => setNg({ ...ng, max: e.target.value })} /></label>
         <button className="btn btn-primary" disabled={!ng.name.trim() || num(ng.max) < 1 || num(ng.max) < num(ng.min)} onClick={async () => { if (await act(() => api.post('/menu/modifier-groups', { name: ng.name.trim(), minSelect: num(ng.min), maxSelect: num(ng.max) }), 'Grup dibuat')) setNg({ name: '', min: '0', max: '1' }); }}>Tambah grup</button>
       </div>}
-      <p className="mb-3 text-sm text-slate-600">Min pilih ≥ 1 berarti wajib dipilih saat memesan produk. Catatan: pemilih modifier di aplikasi POS belum tersedia, jadi grup wajib (min ≥ 1) akan menolak order dari POS sampai fiturnya dibuat.</p>
+      <p className="mb-3 text-sm text-slate-600">Min pilih ≥ 1 berarti wajib dipilih saat memesan produk. Di POS, produk yang punya grup modifier membuka pemilih saat diketuk.</p>
       {groups.length === 0 && <p className="card p-4 text-slate-500">Belum ada grup modifier.</p>}
       {groups.map((g) => {
         const f = nm[g.id] ?? { name: '', price: '' };

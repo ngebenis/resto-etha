@@ -21,14 +21,14 @@ export function newLocalOrder(id: string, tableId: string | null, tableNumber: n
   };
 }
 
-export interface NewItem { id: string; productId: string; name: string; unitPrice: number; quantity: number; note?: string | null }
+export interface NewItem { id: string; productId: string; name: string; unitPrice: number; quantity: number; note?: string | null; modifiers?: { id: string; name: string; priceDelta: number }[] }
 
 export function withItem(o: Order, it: NewItem, calc: Calc): Order {
   if (o.status !== 'OPEN') throw new Error('Order tidak sedang terbuka');
   if (o.items.some((x) => x.id === it.id)) return o; // idempoten
   const item: OrderItem = {
     id: it.id, productId: it.productId, name: it.name, unitPrice: it.unitPrice, quantity: it.quantity, note: it.note ?? null,
-    status: 'DRAFT', lineTotal: it.unitPrice * it.quantity, cancelReason: null, kitchenStatus: null, refundedQty: 0, priceFlag: null, modifiers: [],
+    status: 'DRAFT', lineTotal: it.unitPrice * it.quantity, cancelReason: null, kitchenStatus: null, refundedQty: 0, priceFlag: null, modifiers: it.modifiers ?? [],
   };
   return recalc({ ...o, items: [...o.items, item] }, calc);
 }
