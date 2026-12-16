@@ -1,5 +1,16 @@
 apply plugin: 'com.android.application'
 
+// Penandatanganan rilis: baca keystore.properties (tidak di-commit) atau variabel
+// lingkungan RESTO_KEYSTORE_FILE / _PASSWORD / RESTO_KEY_ALIAS / RESTO_KEY_PASSWORD.
+def ksProps = new Properties()
+def ksFile = rootProject.file('keystore.properties')
+if (ksFile.exists()) { ksFile.withInputStream { ksProps.load(it) } }
+def ks = { String prop, String env -> ksProps.getProperty(prop) ?: System.getenv(env) }
+def releaseStoreFile = ks('storeFile', 'RESTO_KEYSTORE_FILE')
+def releaseSigningReady = releaseStoreFile && file(releaseStoreFile).exists() &&
+        ks('storePassword', 'RESTO_KEYSTORE_PASSWORD') && ks('keyAlias', 'RESTO_KEY_ALIAS') &&
+        (ks('keyPassword', 'RESTO_KEY_PASSWORD') ?: ks('storePassword', 'RESTO_KEYSTORE_PASSWORD'))
+
 android {
     namespace = "id.restoetha.pos"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +18,8 @@ android {
         applicationId "id.restoetha.pos"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode = (project.findProperty('appVersionCode') ?: '1').toInteger()
+        versionName = (project.findProperty('appVersionName') ?: '1.0').toString()
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,8 +27,19 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (releaseSigningReady) {
+            release {
+                storeFile file(releaseStoreFile)
+                storePassword ks('storePassword', 'RESTO_KEYSTORE_PASSWORD')
+                keyAlias ks('keyAlias', 'RESTO_KEY_ALIAS')
+                keyPassword ks('keyPassword', 'RESTO_KEY_PASSWORD') ?: ks('storePassword', 'RESTO_KEYSTORE_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
+            if (releaseSigningReady) { signingConfig signingConfigs.release }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
@@ -51,4 +73,11 @@ try {
     }
 } catch(Exception e) {
     logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}
+
+// Jangan pernah menghasilkan APK rilis yang tidak bertanda tangan secara diam-diam.
+gradle.taskGraph.whenReady { graph ->
+    if (!releaseSigningReady && graph.allTasks.any { it.name.toLowerCase().contains('release') && it.name.startsWith('assemble') || it.name.startsWith('bundleRelease') }) {
+        throw new GradleException('Keystore rilis belum diatur. Lihat docs/android.md (keystore.properties atau RESTO_KEYSTORE_*).')
+    }
 }

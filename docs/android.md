@@ -22,14 +22,34 @@ Tanpa itu login dan WebSocket dari APK ditolak. Jalankan ulang `api` setelah men
 ## Pemakaian di tablet
 Saat pertama dibuka, layar login menampilkan **Alamat server**: isi `IP-SERVER:3000` (mis. `192.168.1.10:3000`) lalu **Simpan & hubungkan**. Alamat diuji lewat `/api/v1/health` sebelum disimpan; yang tidak terjangkau ditolak. Untuk mengganti server, keluar (logout) lalu ubah alamat di layar login. Browser biasa tetap memakai host halaman port 3000.
 
+## APK rilis (bertanda tangan)
+Keystore adalah identitas aplikasi: **kehilangan keystore atau passwordnya berarti aplikasi terpasang tidak bisa diperbarui** (harus uninstall, data lokal tablet hilang). Buat sekali oleh owner, simpan di luar repositori, cadangkan di dua tempat aman (mis. brankas password + flashdisk):
+```bash
+keytool -genkeypair -v -keystore resto-etha-release.jks -alias restoetha -keyalg RSA -keysize 2048 -validity 10000
+```
+Lalu buat `apps/pos/android/keystore.properties` (sudah di-gitignore; jangan commit):
+```
+storeFile=/jalur/aman/resto-etha-release.jks
+storePassword=...
+keyAlias=restoetha
+keyPassword=...
+```
+atau, untuk CI/terminal, isi variabel `RESTO_KEYSTORE_FILE`, `RESTO_KEYSTORE_PASSWORD`, `RESTO_KEY_ALIAS`, `RESTO_KEY_PASSWORD`. Build:
+```bash
+npm run android:release -- -PappVersionCode=2 -PappVersionName=1.0.1
+```
+(`appVersionCode` harus naik setiap rilis agar tablet mau menimpa versi lama.) Hasil: `apps/pos/android/app/build/outputs/apk/release/app-release.apk`. Tanpa keystore, build rilis **sengaja gagal** dengan pesan jelas, bukan menghasilkan APK tak bertanda tangan. Periksa tanda tangan: `apksigner verify --print-certs app-release.apk`.
+Catatan: kode belum di-minify (`minifyEnabled false`); web bundle tetap terbaca di dalam APK, jadi jangan menaruh rahasia di sisi klien (memang tidak ada).
+
 ## Keputusan dan keterbatasan
 - **Lalu lintas LAN tidak terenkripsi (HTTP)**: Android memblokir http dari halaman https sebagai mixed content, jadi sementara dipakai `http` + `usesCleartextTraffic`. Ini risiko yang dicatat di `docs/security.md`; selesai dengan TLS di LAN (belum diputuskan). Jangan pakai di jaringan yang tidak dipercaya.
 - **Penyimpanan offline memakai IndexedDB di WebView, bukan plugin SQLite**. CLAUDE.md menyebut SQLite; alur offline/outbox sudah teruji di atas IndexedDB (`docs/offline.md`), jadi tidak ditulis ulang. Data tetap ada selama aplikasi tidak di-uninstall atau datanya dihapus; belum diuji di perangkat nyata. Migrasi ke SQLite bisa dilakukan bila terbukti perlu.
 - Printer dicetak dari **server** lewat LAN (bukan dari tablet), jadi tidak butuh plugin native.
-- **APK debug saja.** APK rilis butuh keystore penandatangan milik owner; jangan commit keystore. Buat sendiri (`keytool -genkeypair ...`), simpan di luar repositori, lalu atur `signingConfigs` / `./gradlew assembleRelease`. Kehilangan keystore berarti tidak bisa memperbarui aplikasi yang sudah terpasang.
+- **APK rilis**: lihat bagian "APK rilis" di bawah. Keystore dibuat dan disimpan oleh owner; tidak pernah di-commit.
 - Ikon dan splash masih bawaan Capacitor. Orientasi mengikuti sensor (belum dikunci); tentukan saat deployment.
 
 ## Yang diuji
 - `assembleDebug` berhasil; isi APK diperiksa (paket, label, permission INTERNET, bundel web, `usesCleartextTraffic=true`).
 - `scripts/e2e-android-server.cjs`: logika alamat server di bundel web yang sama, dengan browser yang menyimulasikan lingkungan native.
-- **Belum**: dijalankan di tablet atau emulator (tidak ada KVM di lingkungan dev), uji kamera/sentuh/orientasi, uji offline di perangkat, uji lama pemakaian, dan build rilis.
+- APK rilis: tanpa keystore build ditolak; dengan keystore **uji sekali pakai** (bukan produksi) build berhasil, `apksigner verify` lulus (skema v2), versionCode/versionName dari parameter terbaca benar.
+- **Belum**: APK rilis dengan keystore owner, dijalankan di tablet atau emulator (tidak ada KVM di lingkungan dev), uji kamera/sentuh/orientasi, uji offline di perangkat, uji lama pemakaian, dan build rilis.
