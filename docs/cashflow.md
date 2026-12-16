@@ -32,6 +32,8 @@ Anda memasukkan **tanggal dan saldo akhir menurut mutasi bank**. Server menghitu
 - **Rekening** (`/reports/bank`, butuh `report.view` dan `bank.view`): per rekening saldo awal periode, QRIS masuk, masuk lain, tarik ATM, biaya, keluar lain, saldo akhir (buku), dan cek bank terakhir. Ada pembanding **QRIS POS vs QRIS masuk rekening** (wajar berbeda 1–2 hari karena settlement tertunda) dan **ATM keluar rekening vs masuk laci**.
 - **Shift** kini memiliki kolom Cash-in.
 
+Cash-in juga bisa dicatat dari **POS**: tombol **Cash-in** (muncul bila shift terbuka dan user punya `cash.movement`; memilih rekening butuh `bank.view`). Di admin tetap tersedia di tab Kas & Bank.
+
 ## Titipan (krupuk, dll.) — `consignment_vendors`, `consignment_entries`
 Penjual lain menitipkan dagangan; pelanggan membayarnya lewat **QRIS restoran**, lalu owner membayar penjualnya **tunai dari laci**. Uang ini **bukan penjualan, bukan pajak/service, bukan biaya**.
 - Catatan `QRIS_RECEIVED`: QRIS yang masuk atas nama penitip. Wajib isi bukti (no. referensi/jam di aplikasi merchant): kasir memverifikasi dulu, bukan dari pengakuan pelanggan. Menambah saldo utang ke penitip; tidak menyentuh kas laci.

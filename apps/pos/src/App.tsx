@@ -14,6 +14,7 @@ import { Login } from './screens/Login';
 import { OrderScreen } from './screens/OrderScreen';
 import { ExpensesModal } from './screens/Expenses';
 import { ConsignmentModal } from './screens/Consignment';
+import { CashInModal } from './screens/CashIn';
 import { InventoryModal } from './screens/Inventory';
 import { PayrollModal } from './screens/Payroll';
 import { ReportsModal } from './screens/Reports';
@@ -37,6 +38,7 @@ export default function App() {
   const [invOpen, setInvOpen] = useState(false);
   const [expOpen, setExpOpen] = useState(false);
   const [conOpen, setConOpen] = useState(false);
+  const [cashInOpen, setCashInOpen] = useState(false);
   const [repOpen, setRepOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
   const pending = useSync((s) => s.pending + s.problems);
@@ -81,6 +83,7 @@ export default function App() {
         )}
         {can('inventory.view') && <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => setInvOpen(true)}>Stok</button>}
         {can('expense.create') && <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => setExpOpen(true)}>Pengeluaran</button>}
+        {can('cash.movement') && shift && <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => setCashInOpen(true)}>Cash-in</button>}
         {can('consignment.record') && <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => setConOpen(true)}>Titipan</button>}
         {can('hr.view') && <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => setPayOpen(true)}>Gaji</button>}
         {can('report.view') && <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => setRepOpen(true)}>Laporan</button>}
@@ -92,6 +95,7 @@ export default function App() {
         {orderId ? <OrderScreen orderId={orderId} onBack={() => setOrderId(null)} onSwitch={setOrderId} /> : history ? <History onOpen={setOrderId} onBack={() => setHistory(false)} /> : <Floor onOpenTable={openTable} />}
       </main>
       {shiftOpen && shift !== undefined && <ShiftModal shift={shift} onClose={() => setShiftOpen(false)} onChanged={reload} />}
+      {cashInOpen && shift && <CashInModal shiftId={shift.id} onClose={() => { setCashInOpen(false); void reload(); }} />}
       {conOpen && <ConsignmentModal onClose={() => { setConOpen(false); void reload(); }} />}
       {expOpen && <ExpensesModal onClose={() => { setExpOpen(false); void reload(); }} />}
       {payOpen && <PayrollModal onClose={() => { setPayOpen(false); void reload(); }} />}
