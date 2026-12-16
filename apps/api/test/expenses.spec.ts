@@ -118,4 +118,23 @@ describe('pengeluaran', () => {
     expect(r.body.data).toHaveLength(1);
     expect((await kasir.get('/expenses?status=PENDING_APPROVAL')).body.data).toHaveLength(0);
   });
+
+  it('laporan memiliki ringkasan 3 kelompok: bahan makanan (pembelian + tunai), kas kecil, lain-lain', async () => {
+    const cats = (await mgr.get('/expenses/categories')).body.data as { id: string; name: string; group: string }[];
+    const byName = (n: string) => cats.find((c) => c.name === n)!;
+    expect(byName('Belanja bahan makanan (tunai)').group).toBe('FOOD');
+    expect(byName('Es batu').group).toBe('PETTY_CASH');
+    expect(byName('Arang').group).toBe('PETTY_CASH');
+    await mgr.post('/expenses', { id: randomUUID(), categoryId: byName('Belanja bahan makanan (tunai)').id, description: 'Udang pasar', amount: 300_000, source: 'OTHER' });
+    await mgr.post('/expenses', { id: randomUUID(), categoryId: byName('Es batu').id, description: 'Es balok', amount: 40_000, source: 'OTHER' });
+    await mgr.post('/non-cash-costs', { id: randomUUID(), kind: 'EMPLOYEE_MEAL', description: 'Makan malam', amount: 100_000 });
+    const rep = (await mgr.get('/reports/expenses')).body.data;
+    expect(rep.groups.map((g: { code: string; amount: number }) => [g.code, g.amount])).toEqual([['FOOD', 300_000], ['PETTY_CASH', 40_000], ['OTHER', 100_000]]);
+    expect(rep.groupsTotal).toBe(440_000);
+    expect(rep.rows[0]).toMatchObject({ group: 'FOOD', category: 'Belanja bahan makanan (tunai)' });
+    const cat = (await mgr.post('/expenses/categories', { name: 'Kerupuk bahan', group: 'FOOD' })).body.data;
+    expect(cat.group).toBe('FOOD');
+    expect((await mgr.get('/reports/expenses/xlsx')).status).toBe(200);
+    expect((await mgr.get('/reports/expenses/pdf')).status).toBe(200);
+  });
 });

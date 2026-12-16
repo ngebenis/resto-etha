@@ -109,7 +109,7 @@ describe('laporan', () => {
     // --- pengeluaran: hanya APPROVED
     const e = (await mgr.get('/reports/expenses')).body.data;
     expect(e.totals).toMatchObject({ amount: 50000, drawer: 20000, other: 30000, count: 2 });
-    expect(e.rows).toEqual([{ category: 'BBM', count: 2, amount: 50000, drawer: 20000, other: 30000 }]);
+    expect(e.rows).toEqual([{ group: 'PETTY_CASH', groupLabel: '2. Biaya kas kecil', category: 'BBM', count: 2, amount: 50000, drawer: 20000, other: 30000 }]);
     const eq = (await pool.query(`SELECT sum(amount) a FROM expenses WHERE status='APPROVED'`)).rows[0].a;
     expect(e.totals.amount).toBe(Number(eq));
 

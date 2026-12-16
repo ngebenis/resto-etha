@@ -21,9 +21,10 @@ const ROLE_DEFS: Record<string, { name: string; perms: Permission[] }> = {
   HR_ADMIN: { name: 'HR/Admin', perms: ['user.manage', 'hr.view', 'hr.manage'] },
 };
 
-export const CASH_EXPENSE_CATEGORIES = [
-  'Biaya charity/sumbangan', 'Pengamen & peminta-minta', 'Iuran keamanan (preman)',
-  'Belanja kebutuhan cash (es batu, arang, dll)', 'Gaji musik', 'Gaji tukang parkir', 'Gaji satpam',
+export const CASH_EXPENSE_CATEGORIES: [string, 'FOOD' | 'PETTY_CASH'][] = [
+  ['Belanja bahan makanan (tunai)', 'FOOD'],
+  ['Biaya charity/sumbangan', 'PETTY_CASH'], ['Pengamen & peminta-minta', 'PETTY_CASH'], ['Iuran keamanan (preman)', 'PETTY_CASH'],
+  ['Es batu', 'PETTY_CASH'], ['Arang', 'PETTY_CASH'], ['Gaji musik', 'PETTY_CASH'], ['Gaji tukang parkir', 'PETTY_CASH'], ['Gaji satpam', 'PETTY_CASH'],
 ];
 
 export const STORE_CODE = 'resto-etha';
@@ -80,8 +81,8 @@ export async function seed(pool: Pool, cfg: AppConfig, log: (m: string) => void 
 
     // Kategori pengeluaran uang cash yang disebut owner (bukan contoh; owner dapat mengubah/menonaktifkan lewat API).
     // "Gaji karyawan" dan "Bonus" sengaja tidak ada: dibayar lewat modul Gaji (payroll) agar tidak tercatat ganda.
-    for (const n of CASH_EXPENSE_CATEGORIES) {
-      await c.query('INSERT INTO expense_categories(store_id, name, is_sample) VALUES ($1,$2,false) ON CONFLICT (store_id, name) DO NOTHING', [store, n]);
+    for (const [n, grp] of CASH_EXPENSE_CATEGORIES) {
+      await c.query('INSERT INTO expense_categories(store_id, name, is_sample, expense_group) VALUES ($1,$2,false,$3) ON CONFLICT (store_id, name) DO NOTHING', [store, n, grp]);
     }
 
     const ownerPw = cfg.seedOwnerPassword ?? (cfg.nodeEnv === 'production' ? undefined : 'owner123');

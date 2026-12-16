@@ -9,10 +9,14 @@ import { badRequest, conflict, notFound } from '../../common/errors';
 import { Actor, CurrentActor, RequirePermissions, hasPerm } from '../../common/request-context';
 import { DbService } from '../../db/db.service';
 
-class CategoryDto { @IsString() @MinLength(1) @MaxLength(60) name!: string; }
+class CategoryDto {
+  @IsString() @MinLength(1) @MaxLength(60) name!: string;
+  @IsOptional() @IsIn(['FOOD', 'PETTY_CASH']) group?: 'FOOD' | 'PETTY_CASH';
+}
 class PatchCategoryDto {
   @IsOptional() @IsString() @MinLength(1) @MaxLength(60) name?: string;
   @IsOptional() @IsBoolean() isActive?: boolean;
+  @IsOptional() @IsIn(['FOOD', 'PETTY_CASH']) group?: 'FOOD' | 'PETTY_CASH';
 }
 class CreateExpenseDto {
   @IsUUID() id!: string;
@@ -133,14 +137,14 @@ export class ExpensesController {
 
   @Get('categories') @RequirePermissions('expense.create')
   async categories(@CurrentActor() a: Actor) {
-    return (await this.db.query('SELECT id, name, is_active AS "isActive", is_sample AS "isSample" FROM expense_categories WHERE store_id=$1 ORDER BY name', [a.storeId])).rows;
+    return (await this.db.query('SELECT id, name, is_active AS "isActive", is_sample AS "isSample", expense_group AS "group" FROM expense_categories WHERE store_id=$1 ORDER BY name', [a.storeId])).rows;
   }
   @Post('categories') @HttpCode(200) @RequirePermissions('expense.approve')
   async createCategory(@CurrentActor() a: Actor, @Body() dto: CategoryDto) {
     try {
       return await this.db.tx(async (c) => {
-        const r = (await c.query('INSERT INTO expense_categories(store_id,name) VALUES ($1,$2) RETURNING id, name, is_active AS "isActive", is_sample AS "isSample"', [a.storeId, dto.name.trim()])).rows[0];
-        await this.audit.log(a, a.storeId, 'expense.category_created', 'expense_category', r.id, { name: dto.name }, c);
+        const r = (await c.query('INSERT INTO expense_categories(store_id,name,expense_group) VALUES ($1,$2,$3) RETURNING id, name, is_active AS "isActive", is_sample AS "isSample", expense_group AS "group"', [a.storeId, dto.name.trim(), dto.group ?? 'PETTY_CASH'])).rows[0];
+        await this.audit.log(a, a.storeId, 'expense.category_created', 'expense_category', r.id, { name: dto.name, group: dto.group ?? 'PETTY_CASH' }, c);
         return r;
       });
     } catch (e) {
@@ -151,8 +155,8 @@ export class ExpensesController {
   @Patch('categories/:id') @RequirePermissions('expense.approve')
   async patchCategory(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PatchCategoryDto) {
     return this.db.tx(async (c) => {
-      const r = (await c.query('UPDATE expense_categories SET name=COALESCE($3,name), is_active=COALESCE($4,is_active) WHERE id=$1 AND store_id=$2 RETURNING id, name, is_active AS "isActive", is_sample AS "isSample"',
-        [id, a.storeId, dto.name?.trim() ?? null, dto.isActive ?? null])).rows[0];
+      const r = (await c.query('UPDATE expense_categories SET name=COALESCE($3,name), is_active=COALESCE($4,is_active), expense_group=COALESCE($5,expense_group) WHERE id=$1 AND store_id=$2 RETURNING id, name, is_active AS "isActive", is_sample AS "isSample", expense_group AS "group"',
+        [id, a.storeId, dto.name?.trim() ?? null, dto.isActive ?? null, dto.group ?? null])).rows[0];
       if (!r) throw notFound('Kategori');
       await this.audit.log(a, a.storeId, 'expense.category_updated', 'expense_category', id, { ...dto }, c);
       return r;

@@ -61,3 +61,11 @@ Pengeluaran: `/expenses` (+ `/categories`, `/settings`, `/:id/approve|reject|voi
 4. Refund dilaporkan pada tanggal penjualan asal (laporan penjualan) dan tanggal refund (laporan batal).
 5. Kategori pengeluaran final.
 6. Tanpa angka laba sampai HPP/resep ditetapkan.
+
+
+## Pengelompokan biaya (migrasi 0016)
+Laporan Pengeluaran memuat ringkasan tiga kelompok sesuai susunan owner:
+1. **Biaya bahan makanan** = nilai barang diterima dari pembelian supplier (PO tidak dibatalkan, sama dengan laporan Pembelian) + pengeluaran kategori kelompok FOOD (mis. "Belanja bahan makanan (tunai)"). Catat satu belanja hanya sekali: lewat PO atau lewat pengeluaran tunai, jangan keduanya.
+2. **Biaya kas kecil** = kategori kelompok PETTY_CASH: charity, pengamen & peminta-minta, iuran keamanan, es batu, arang, gaji musik/parkir/satpam, dll. Gaji karyawan dan bonus tetap lewat modul Gaji (bukan kategori) agar tidak ganda.
+3. **Biaya lain-lain** = input manual tanpa uang keluar (makan karyawan, free charge, bahan terbuang).
+Kategori punya kolom `expense_group` (`FOOD` atau `PETTY_CASH`); dapat diatur lewat API `POST/PATCH /expenses/categories` (`group`). Pada POS, pilihan kategori dikelompokkan. Migrasi menambah kategori Es batu, Arang, dan Belanja bahan makanan (tunai); kategori lama "Belanja kebutuhan cash (es batu, arang, dll)" tetap ada pada database yang sudah berjalan. Ringkasan ini bukan HPP: belum ada penilaian stok awal/akhir. Belum ada layar untuk mengelola kategori (hanya API).

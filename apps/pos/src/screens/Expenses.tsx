@@ -4,7 +4,7 @@ import { api, uuid } from '../lib/api';
 import { useApp } from '../lib/store';
 import { Modal, TextPrompt } from '../lib/ui';
 
-interface Category { id: string; name: string; isActive: boolean; isSample: boolean }
+interface Category { id: string; name: string; isActive: boolean; isSample: boolean; group: 'FOOD' | 'PETTY_CASH' }
 interface Expense { id: string; date: string; categoryName: string; description: string; amount: number; source: 'CASH_DRAWER' | 'OTHER'; receiptRef: string | null; status: string; rejectReason: string | null; voidReason: string | null; createdByName: string; approvedByName: string | null }
 
 const STATUS: Record<string, [string, string]> = {
@@ -58,7 +58,10 @@ export function ExpensesModal({ onClose }: { onClose: () => void }) {
       <fieldset className="mb-4 grid grid-cols-2 gap-2 rounded-xl border border-slate-200 p-3 md:grid-cols-3">
         <legend className="px-1 text-sm font-semibold">Catat pengeluaran</legend>
         <select aria-label="Kategori" className="rounded-lg border border-slate-300 p-2" value={f.categoryId} onChange={(e) => setF({ ...f, categoryId: e.target.value })}>
-          <option value="">Pilih kategori…</option>{cats.map((c) => <option key={c.id} value={c.id}>{c.name}{c.isSample ? ' (contoh)' : ''}</option>)}
+          <option value="">Pilih kategori…</option>
+          {([['FOOD', '1. Biaya bahan makanan'], ['PETTY_CASH', '2. Biaya kas kecil']] as const).map(([g, label]) => (
+            <optgroup key={g} label={label}>{cats.filter((c) => c.group === g).map((c) => <option key={c.id} value={c.id}>{c.name}{c.isSample ? ' (contoh)' : ''}</option>)}</optgroup>
+          ))}
         </select>
         <input aria-label="Nominal" className="rounded-lg border border-slate-300 p-2" placeholder="Nominal (Rp)" inputMode="numeric" value={f.amount ? new Intl.NumberFormat('id-ID').format(amount) : ''} onChange={(e) => setF({ ...f, amount: e.target.value })} />
         <select aria-label="Sumber dana" className="rounded-lg border border-slate-300 p-2" value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })}>

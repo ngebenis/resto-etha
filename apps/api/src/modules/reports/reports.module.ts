@@ -18,6 +18,7 @@ import { REPORT_PDF_TYPES, ReportPdfType, buildReportSpec } from './reports.pdf-
  * Semua angka dihitung langsung dari tabel transaksi sumber; tidak ada tabel agregat.
  */
 export interface Range { from: string; to: string }
+const GROUP_LABEL = { FOOD: '1. Biaya bahan makanan', PETTY_CASH: '2. Biaya kas kecil', OTHER: '3. Biaya lain-lain (input manual)' } as const;
 export const CASH_IN_LABEL: Record<string, string> = { ATM_WITHDRAWAL: 'Tarik tunai ATM', OWNER_CAPITAL: 'Modal dari owner', OTHER_IN: 'Lainnya' };
 
 const PO = `
@@ -113,18 +114,32 @@ export class ReportsService {
   }
 
   async expenses(storeId: string, r: Range) {
-    const rows = (await this.db.query<{ category: string; count: number; amount: number; drawer: number; other: number }>(
-      `SELECT c.name AS category, count(*)::int AS count, sum(e.amount) AS amount, COALESCE(sum(e.amount) FILTER (WHERE e.source='CASH_DRAWER'),0) AS drawer,
+    const rows = (await this.db.query<{ group: string; category: string; count: number; amount: number; drawer: number; other: number }>(
+      `SELECT c.expense_group AS "group", c.name AS category, count(*)::int AS count, sum(e.amount) AS amount, COALESCE(sum(e.amount) FILTER (WHERE e.source='CASH_DRAWER'),0) AS drawer,
               COALESCE(sum(e.amount) FILTER (WHERE e.source='OTHER'),0) AS other
-         FROM expenses e JOIN expense_categories c ON c.id=e.category_id WHERE e.store_id=$1 AND e.status='APPROVED' AND e.expense_date BETWEEN $2::date AND $3::date GROUP BY c.name ORDER BY amount DESC, c.name`, [storeId, r.from, r.to])).rows;
+         FROM expenses e JOIN expense_categories c ON c.id=e.category_id WHERE e.store_id=$1 AND e.status='APPROVED' AND e.expense_date BETWEEN $2::date AND $3::date GROUP BY c.expense_group, c.name ORDER BY (c.expense_group='FOOD') DESC, amount DESC, c.name`, [storeId, r.from, r.to])).rows
+      .map((x) => ({ ...x, groupLabel: x.group === 'FOOD' ? GROUP_LABEL.FOOD : GROUP_LABEL.PETTY_CASH }));
     const other = (await this.db.query<{ status: string; count: number; amount: number }>(
       `SELECT status, count(*)::int AS count, sum(amount) AS amount FROM expenses WHERE store_id=$1 AND status IN ('PENDING_APPROVAL','VOIDED','REJECTED') AND expense_date BETWEEN $2::date AND $3::date GROUP BY status`, [storeId, r.from, r.to])).rows;
     const nonCash = (await this.db.query(
       `SELECT kind, count(*)::int AS count, COALESCE(sum(quantity),0)::int AS quantity, sum(amount) AS amount FROM non_cash_costs
         WHERE store_id=$1 AND status='POSTED' AND cost_date BETWEEN $2::date AND $3::date GROUP BY kind ORDER BY kind`, [storeId, r.from, r.to])).rows as { kind: string; count: number; quantity: number; amount: number }[];
+    // Pembelian supplier (PO tidak dibatalkan; nilai barang yang sudah diterima, sama dengan laporan Pembelian).
+    const po = Number((await this.db.query(
+      `WITH s AS (SELECT timezone AS tz FROM stores WHERE id=$1)
+       SELECT COALESCE(sum(round(i.received_quantity*i.unit_price)),0) AS v FROM purchase_orders p CROSS JOIN s JOIN purchase_order_items i ON i.po_id=p.id
+        WHERE p.store_id=$1 AND p.status <> 'CANCELLED' AND (p.created_at AT TIME ZONE s.tz)::date BETWEEN $2::date AND $3::date`, [storeId, r.from, r.to])).rows[0].v);
+    const sumG = (g: string) => rows.filter((x) => x.group === g).reduce((s, x) => s + Number(x.amount), 0);
+    const foodCash = sumG('FOOD'); const petty = sumG('PETTY_CASH'); const nonCashTotal = nonCash.reduce((s, x) => s + Number(x.amount), 0);
+    const groups = [
+      { code: 'FOOD', label: GROUP_LABEL.FOOD, detail: `Pembelian supplier diterima ${po} + belanja tunai ${foodCash}`, amount: po + foodCash },
+      { code: 'PETTY_CASH', label: GROUP_LABEL.PETTY_CASH, detail: 'Pengeluaran kategori kas kecil (sumber laci atau lain)', amount: petty },
+      { code: 'OTHER', label: GROUP_LABEL.OTHER, detail: 'Input manual tanpa uang keluar (makan karyawan, free charge, bahan terbuang)', amount: nonCashTotal },
+    ];
     return { range: r, rows, totals: { count: rows.reduce((s, x) => s + x.count, 0), amount: rows.reduce((s, x) => s + x.amount, 0), drawer: rows.reduce((s, x) => s + x.drawer, 0), other: rows.reduce((s, x) => s + x.other, 0) },
-      nonCash, nonCashTotal: nonCash.reduce((s, x) => s + Number(x.amount), 0),
-      excluded: other, note: 'Hanya pengeluaran berstatus APPROVED yang dihitung. Biaya tanpa uang keluar (makan karyawan, free charge, bahan terbuang) dilaporkan terpisah dan TIDAK termasuk total ini.' };
+      groups, groupsTotal: groups.reduce((s, x) => s + x.amount, 0), supplierPurchases: po,
+      nonCash, nonCashTotal,
+      excluded: other, note: 'Total tabel kategori hanya pengeluaran berstatus APPROVED (uang keluar). Ringkasan 3 kelompok memadukan pembelian supplier (nilai barang diterima), pengeluaran kategori, dan biaya tanpa uang keluar; jangan mencatat belanja bahan yang sama dua kali (lewat PO dan lewat pengeluaran tunai). Belum ada penilaian stok awal/akhir, jadi ini bukan HPP.' };
   }
 
   /** Upah menurut TANGGAL KERJA (bukan tanggal bayar). Dibayar = item yang terhubung ke pembayaran PAID. Tidak ada lembur. */
