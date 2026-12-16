@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api } from '../lib/api';
 import { useAct, useLoad } from '../lib/ui';
 
-interface Printer { id: string; name: string; role: 'RECEIPT' | 'KITCHEN'; stationId: string | null; host: string; port: number; paperWidthMm: 58 | 80; isActive: boolean }
+interface Printer { id: string; name: string; role: 'RECEIPT' | 'KITCHEN'; transport: 'LAN' | 'BLUETOOTH'; stationId: string | null; host: string | null; port: number; paperWidthMm: 58 | 80; isActive: boolean; ownerDeviceName: string | null }
 interface Job { id: string; kind: 'RECEIPT' | 'KITCHEN' | 'TEST'; status: 'PENDING' | 'PRINTING' | 'SENT' | 'FAILED'; lastError: string | null; isReprint: boolean; printerName: string; createdAt: string }
 const JOB: Record<Job['status'], [string, string]> = {
   PENDING: ['Menunggu / mencoba lagi', 'bg-amber-100 text-amber-900'], PRINTING: ['Mengirim…', 'bg-sky-100 text-sky-900'],
@@ -36,14 +36,14 @@ export function Printers() {
             ) : (
               <div className="mr-auto">
                 <div className="font-semibold">{p.name} <span className="text-sm font-normal text-slate-500">· {p.role === 'RECEIPT' ? 'Struk' : `Dapur (${stations?.find((s) => s.id === p.stationId)?.name ?? '-'})`}</span></div>
-                <div className="text-sm text-slate-600">{p.host}:{p.port} · {p.paperWidthMm} mm {!p.isActive && '· nonaktif'}</div>
+                <div className="text-sm text-slate-600">{p.transport === 'BLUETOOTH' ? `Bluetooth · tablet ${p.ownerDeviceName ?? '-'}` : `${p.host}:${p.port}`} · {p.paperWidthMm} mm {!p.isActive && '· nonaktif'}</div>
               </div>
             )}
             {edit?.id === p.id ? <>
               <button className="btn btn-primary" onClick={async () => { if (await act(() => api.patch(`/printers/${p.id}`, { name: edit.name.trim(), host: edit.host.trim(), port: Number(edit.port), paperWidthMm: Number(edit.paper) }), 'Printer diperbarui')) setEdit(null); }}>Simpan</button>
               <button className="btn btn-ghost" onClick={() => setEdit(null)}>Batal</button></> : <>
               <button className="btn btn-ghost" disabled={!p.isActive} onClick={() => void act(() => api.post(`/printers/${p.id}/test`), 'Cetak tes dikirim')}>Cetak tes</button>
-              <button className="btn btn-ghost" onClick={() => setEdit({ id: p.id, name: p.name, host: p.host, port: String(p.port), paper: String(p.paperWidthMm) })}>Ubah</button>
+              <button className="btn btn-ghost" disabled={p.transport === 'BLUETOOTH'} title={p.transport === 'BLUETOOTH' ? 'Printer Bluetooth diatur dari tablet pemiliknya' : undefined} onClick={() => setEdit({ id: p.id, name: p.name, host: p.host ?? '', port: String(p.port), paper: String(p.paperWidthMm) })}>Ubah</button>
               <button className="btn btn-ghost" onClick={() => void act(() => api.patch(`/printers/${p.id}`, { isActive: !p.isActive }), p.isActive ? 'Printer dinonaktifkan' : 'Printer diaktifkan')}>{p.isActive ? 'Nonaktifkan' : 'Aktifkan'}</button></>}
           </div>
         ))}

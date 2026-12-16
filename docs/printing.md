@@ -27,6 +27,26 @@ Pekerjaan yang tertahan di `PRINTING` (proses mati) dikembalikan ke antrean saat
 
 ## Belum dikerjakan / batasan
 - **Belum diuji dengan printer fisik apa pun.** Semua pengujian memakai printer tiruan (soket TCP). Model printer, code page, lebar kolom nyata, dan pemotong kertas harus dicoba pada perangkat sebenarnya; gunakan tombol **Cetak tes**.
-- **Bluetooth/USB** (printer yang terpasang ke tablet) belum didukung; butuh plugin Capacitor di tablet (bagian dari pekerjaan APK).
+- **USB** (printer yang dicolok ke tablet atau server) belum didukung. Bluetooth: lihat bagian di bawah.
 - Tidak ada logo/QR di struk, tidak ada pilihan code page, tidak ada multi-printer struk per perangkat/kasir.
 - Struk offline tidak ada: pembayaran memang online-only.
+
+## Printer Bluetooth di tablet kasir (Fase 7b)
+Hanya untuk **struk kasir** (bukan tiket dapur; dapur memakai KDS + printer LAN opsional). Hanya **Bluetooth Classic (SPP/RFCOMM)**; printer BLE-only belum didukung.
+
+**Alur**
+1. Pasangkan printer di Pengaturan Android > Bluetooth (PIN umumnya 0000/1234).
+2. Manager/Owner login di tablet itu, buka **Printer** di POS, bagian "Printer Bluetooth (tablet ini)": *Cari printer yang sudah dipasangkan* > pilih > *Daftarkan di tablet ini*. Server mencatat printer `transport=BLUETOOTH` dengan `owner_device_id` = tablet pendaftar (migrasi `0011_bluetooth_printers`). *Tes langsung* mencetak halaman tes tanpa lewat server.
+3. Pembayaran terverifikasi dari **tablet mana pun** membuat pekerjaan cetak di server seperti biasa. Worker server **tidak** mengirim pekerjaan Bluetooth; tablet pemilik mengambilnya (`POST /print-jobs/claim`, satu per satu, status `PRINTING`), mencetak lewat plugin native `BtPrinter`, lalu melapor (`POST /print-jobs/:id/result`).
+4. Gagal -> antre ulang dengan backoff (2, 4, 8 dtk ...) hingga `PRINT_MAX_ATTEMPTS`, lalu `FAILED` + tombol **Coba lagi** (diaudit) seperti printer LAN. Cetak ulang struk dan cetak tes memakai jalur yang sama dan tetap diaudit.
+5. Sewa 60 dtk: bila tablet mati/putus setelah mengambil pekerjaan tanpa melapor, pekerjaan kembali ke antrean (atau `FAILED` bila percobaan habis).
+
+**Aturan dan batasan**
+- Printer struk yang dipakai tetap "printer struk aktif pertama" (urut pembuatan). Jika ada printer LAN dan Bluetooth sekaligus, nonaktifkan salah satunya.
+- Struk keluar hanya bila tablet pemilik **menyala, aplikasi terbuka, sudah login, dan terhubung ke server**. Jika tidak, pekerjaan menunggu (PENDING) dan tercetak saat tablet kembali. Pembayaran tidak pernah tertahan oleh printer.
+- Satu printer = satu tablet. Memindahkan printer: *Lepas* di tablet lama (printer dinonaktifkan), daftarkan di tablet baru.
+- Jaminan "terkirim" sama dengan LAN: byte terkirim penuh. Jika tablet berhasil mencetak tetapi gagal melapor ke server (jaringan putus), struk bisa tercetak dobel setelah sewa habis. Risiko yang diterima demi tidak kehilangan struk.
+- Perangkat dikenali dari header `X-Device-Id` (UUID acak, dicek aktif di server). Ini bukan rahasia kriptografis; pengambilan pekerjaan tetap butuh login valid.
+- Izin Android: `BLUETOOTH_CONNECT` (Android 12+), diminta saat dipakai pertama; tidak memakai lokasi.
+
+**Yang diuji:** API (antrean, kepemilikan perangkat, backoff, sewa, constraint DB), logika agen (unit test), e2e UI dengan plugin **ditiru** (`scripts/e2e-bluetooth.cjs`), kompilasi plugin Java dan izin pada APK. **Belum diuji dengan printer Bluetooth asli**: pairing, izin runtime, jangkauan, kecepatan kirim (jeda antar-chunk 20 ms mungkin perlu disetel), pemotong kertas, dan code page.

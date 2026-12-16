@@ -204,3 +204,94 @@ describe('cetak ulang struk', () => {
     expect(await jobsFor(orderId)).toHaveLength(0);
   });
 });
+
+describe('printer Bluetooth (terpasang di tablet kasir)', () => {
+  const addBt = (c: Client, p: Record<string, unknown> = {}) => c.post('/printers', { name: 'BT Kasir', role: 'RECEIPT', transport: 'BLUETOOTH', paperWidthMm: 80, ...p });
+
+  it('hanya struk, harus punya perangkat, hanya manager yang boleh, pemilik = perangkat pendaftar', async () => {
+    expect((await addBt(kasir)).status).toBe(403);
+    expect((await addBt(manager, { role: 'KITCHEN', stationId: await stationId() })).body.error.code).toBe('BLUETOOTH_RECEIPT_ONLY');
+    const r = await addBt(manager);
+    expect(r.status).toBe(200);
+    expect(r.body.data).toMatchObject({ transport: 'BLUETOOTH', role: 'RECEIPT', host: null, ownerDeviceId: manager.deviceId });
+    expect((await pool.query(`SELECT count(*)::int n FROM audit_logs WHERE action='printer.created' AND metadata->>'transport'='BLUETOOTH'`)).rows[0].n).toBe(1);
+  });
+
+  it('constraint DB: Bluetooth tanpa pemilik / dengan host / untuk dapur ditolak', async () => {
+    const store = (await pool.query('SELECT id FROM stores')).rows[0].id;
+    const ins = (cols: string) => pool.query(`INSERT INTO printers(store_id,name,role,transport,host,owner_device_id,station_id) VALUES ${cols}`);
+    await expect(ins(`('${store}','x','RECEIPT','BLUETOOTH',NULL,NULL,NULL)`)).rejects.toThrow(/printers_transport_fields/);
+    await expect(ins(`('${store}','y','RECEIPT','LAN',NULL,NULL,NULL)`)).rejects.toThrow(/printers_transport_fields/);
+  });
+
+  it('worker server TIDAK mengirim pekerjaan Bluetooth; hanya tablet pemilik yang bisa mengambil', async () => {
+    await addBt(manager);
+    // tablet pemilik = perangkat "kasir"? Pemilik adalah perangkat manager di tes ini.
+    const { orderId, total } = await orderReadyToPay();
+    expect((await payCash(orderId, total)).status).toBe(200);
+    const [job] = await waitFor(async () => { const j = await jobsFor(orderId); return j.length ? j : false; });
+    expect(job).toMatchObject({ kind: 'RECEIPT', status: 'PENDING' });
+    await svc.processPending();
+    expect((await jobsFor(orderId))[0].status).toBe('PENDING'); // server tidak mencoba LAN
+
+    expect((await kasir.post('/print-jobs/claim', {})).body.data).toEqual([]); // perangkat lain: kosong
+    const claimed = (await manager.post('/print-jobs/claim', {})).body.data as { id: string; dataBase64: string; attempts: number }[];
+    expect(claimed).toHaveLength(1);
+    expect(claimed[0].attempts).toBe(1);
+    expect(Buffer.from(claimed[0].dataBase64, 'base64').toString('latin1')).toContain('TOTAL');
+    expect((await manager.post('/print-jobs/claim', {})).body.data).toEqual([]); // sudah diambil (PRINTING)
+
+    // perangkat lain tidak boleh melaporkan hasil
+    expect((await kasir.post(`/print-jobs/${claimed[0].id}/result`, { ok: true })).status).toBe(404);
+    expect((await manager.post(`/print-jobs/${claimed[0].id}/result`, { ok: true })).body.data.status).toBe('SENT');
+    expect((await manager.post(`/print-jobs/${claimed[0].id}/result`, { ok: true })).body.error.code).toBe('NOT_PRINTING');
+  });
+
+  it('gagal cetak: antre ulang dengan backoff, lalu FAILED setelah batas percobaan; pembayaran tidak terpengaruh', async () => {
+    await addBt(manager);
+    const { orderId, total } = await orderReadyToPay();
+    expect((await payCash(orderId, total)).status).toBe(200);
+    await waitFor(async () => (await jobsFor(orderId)).length > 0);
+    const max = Number(process.env.PRINT_MAX_ATTEMPTS ?? 5);
+    for (let i = 1; i <= max; i++) {
+      await pool.query(`UPDATE print_jobs SET next_attempt_at=now() WHERE order_id=$1`, [orderId]);
+      const c = (await manager.post('/print-jobs/claim', {})).body.data as { id: string }[];
+      expect(c).toHaveLength(1);
+      const r = await manager.post(`/print-jobs/${c[0].id}/result`, { ok: false, error: 'Bluetooth terputus' });
+      expect(r.body.data.status).toBe(i >= max ? 'FAILED' : 'PENDING');
+      expect(r.body.data.lastError).toBe('Bluetooth terputus');
+    }
+    expect((await kasir.get(`/orders/${orderId}`)).body.data.status).toBe('PAID');
+    // backoff: tidak bisa diambil sebelum jatuh tempo (setelah "Coba lagi")
+    const failed = (await jobsFor(orderId))[0];
+    expect((await manager.post(`/print-jobs/${failed.id}/retry`)).body.data.status).toBe('PENDING');
+    expect((await manager.post('/print-jobs/claim', {})).body.data).toHaveLength(1);
+  });
+
+  it('sewa 60 dtk: tablet yang tidak melapor tidak menahan pekerjaan selamanya', async () => {
+    await addBt(manager);
+    const { orderId, total } = await orderReadyToPay();
+    await payCash(orderId, total);
+    await waitFor(async () => (await jobsFor(orderId)).length > 0);
+    expect(((await manager.post('/print-jobs/claim', {})).body.data as unknown[]).length).toBe(1);
+    await pool.query(`UPDATE print_jobs SET next_attempt_at=now() - interval '2 minutes' WHERE order_id=$1`, [orderId]);
+    const again = (await manager.post('/print-jobs/claim', {})).body.data as { attempts: number }[];
+    expect(again).toHaveLength(1);
+    expect(again[0].attempts).toBe(2);
+  });
+
+  it('cetak ulang & cetak tes lewat printer Bluetooth masuk antrean tablet pemilik dengan audit', async () => {
+    const bt = (await addBt(manager)).body.data;
+    expect((await manager.post(`/printers/${bt.id}/test`)).body.data.kind).toBe('TEST');
+    const c = (await manager.post('/print-jobs/claim', {})).body.data as { id: string; kind: string }[];
+    expect(c.map((x) => x.kind)).toEqual(['TEST']);
+    await manager.post(`/print-jobs/${c[0].id}/result`, { ok: true });
+    const { orderId, total } = await orderReadyToPay();
+    await payCash(orderId, total);
+    await waitFor(async () => (await jobsFor(orderId)).length > 0);
+    await pool.query(`UPDATE print_jobs SET status='SENT' WHERE order_id=$1`, [orderId]);
+    const rp = await kasir.post('/print-jobs/receipt', { orderId, reason: 'pelanggan minta salinan' });
+    expect(rp.body.data).toMatchObject({ isReprint: true, status: 'PENDING' });
+    expect((await pool.query(`SELECT count(*)::int n FROM audit_logs WHERE action='print.receipt_reprinted'`)).rows[0].n).toBe(1);
+  });
+});

@@ -51,3 +51,13 @@ test('karakter non-ASCII disanitasi dan kata panjang dipotong', () => {
   const p = new EscPos(58).text('é'.repeat(5));
   assert.ok(p.toBytes().every((x) => x < 0x80));
 });
+
+test('tidak bergantung pada Buffer (modul ini juga berjalan di browser/WebView tablet)', () => {
+  const real = globalThis.Buffer;
+  const withBuf = renderReceipt({ ...base, payment: { method: 'CASH', tendered: 100000, change: 5000 } }, 80).toBytes();
+  try {
+    globalThis.Buffer = undefined;
+    const noBuf = renderReceipt({ ...base, payment: { method: 'CASH', tendered: 100000, change: 5000 } }, 80).toBytes();
+    assert.deepEqual([...noBuf], [...withBuf]);
+  } finally { globalThis.Buffer = real; }
+});

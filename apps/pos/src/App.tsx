@@ -17,6 +17,7 @@ import { InventoryModal } from './screens/Inventory';
 import { PayrollModal } from './screens/Payroll';
 import { ReportsModal } from './screens/Reports';
 import { PrintersModal } from './screens/Printers';
+import { useBtPrintAgent } from './lib/useBtPrintAgent';
 import { ShiftModal, useShift } from './screens/Shift';
 
 export default function App() {
@@ -41,6 +42,7 @@ export default function App() {
   useEffect(() => { void boot(); startSyncLoop(); }, [boot]);
   useEffect(() => { if (me) void flush(); }, [me]);
   useRealtime(!!me);
+  useBtPrintAgent(!!me);
 
   if (booting) return <div className="flex h-full items-center justify-center text-slate-500">Memuat…</div>;
   if (!me) return <><Login /><Toast /></>;

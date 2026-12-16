@@ -44,7 +44,8 @@ export class EscPos {
     this.align(opt.align ?? 'left').bold(!!opt.bold).size(opt.size ?? 1);
     for (const l of wrapText(s, eff)) {
       this.lines.push(l);
-      for (const ch of Buffer.from(l, 'ascii')) this.bytes.push(ch);
+      // Tanpa Buffer (Node-only): modul ini juga berjalan di browser/WebView tablet. Teks sudah dipaksa ASCII.
+      for (let i = 0; i < l.length; i++) this.bytes.push(l.charCodeAt(i) & 0xff);
       this.bytes.push(0x0a);
     }
     return this.bold(false).size(1).align('left');

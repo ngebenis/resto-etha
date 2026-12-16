@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Injectable, Logger, Module, OnModuleDestroy, OnModuleInit, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { Type } from 'class-transformer';
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
 import { Socket } from 'node:net';
 import { KitchenTicketData, PaperWidth, ReceiptData, WS_EVENTS, renderKitchenTicket, renderReceipt, renderTestPage } from '@resto/shared';
 import { AuditService } from '../../common/audit.service';
@@ -30,8 +30,9 @@ export function isAllowedPrinterHost(host: string, nodeEnv = loadConfig().nodeEn
 class CreatePrinterDto {
   @IsString() @MinLength(1) @MaxLength(60) name!: string;
   @IsIn(['RECEIPT', 'KITCHEN']) role!: 'RECEIPT' | 'KITCHEN';
+  @IsOptional() @IsIn(['LAN', 'BLUETOOTH']) transport?: 'LAN' | 'BLUETOOTH';
   @IsOptional() @IsUUID() stationId?: string;
-  @IsString() @Matches(/^\d{1,3}(\.\d{1,3}){3}$/, { message: 'host harus alamat IPv4' }) host!: string;
+  @ValidateIf((o: CreatePrinterDto) => (o.transport ?? 'LAN') === 'LAN') @IsString() @Matches(/^\d{1,3}(\.\d{1,3}){3}$/, { message: 'host harus alamat IPv4' }) host?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(65535) port?: number;
   @IsOptional() @Type(() => Number) @IsIn([58, 80]) paperWidthMm?: 58 | 80;
 }
@@ -43,12 +44,21 @@ class PatchPrinterDto {
   @IsOptional() @Type(() => Number) @IsIn([58, 80]) paperWidthMm?: 58 | 80;
   @IsOptional() @IsBoolean() isActive?: boolean;
 }
+class ClaimDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(10) limit?: number;
+}
+class JobResultDto {
+  @IsBoolean() ok!: boolean;
+  @IsOptional() @IsString() @MaxLength(300) error?: string;
+}
 class ReprintDto {
   @IsUUID() orderId!: string;
   @IsString() @MinLength(3) @MaxLength(200) reason!: string;
 }
 
-const PRINTER_SQL = `SELECT id, name, role, station_id AS "stationId", host, port, paper_width_mm AS "paperWidthMm", is_active AS "isActive" FROM printers`;
+const PRINTER_SQL = `SELECT p.id, p.name, p.role, p.transport, p.station_id AS "stationId", p.host, p.port, p.paper_width_mm AS "paperWidthMm", p.is_active AS "isActive",
+       p.owner_device_id AS "ownerDeviceId", d.name AS "ownerDeviceName"
+  FROM printers p LEFT JOIN devices d ON d.id = p.owner_device_id`;
 const JOB_SQL = `SELECT j.id, j.kind, j.status, j.attempts, j.last_error AS "lastError", j.is_reprint AS "isReprint", j.reprint_reason AS "reprintReason",
        j.order_id AS "orderId", j.printer_id AS "printerId", p.name AS "printerName", j.created_at AS "createdAt", j.sent_at AS "sentAt", j.preview
   FROM print_jobs j JOIN printers p ON p.id = j.printer_id`;
@@ -101,7 +111,9 @@ export class PrintService implements OnModuleInit, OnModuleDestroy {
       `INSERT INTO print_jobs(store_id, printer_id, kind, order_id, ticket_id, payment_id, content, preview, is_reprint, reprint_reason, created_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING RETURNING id`,
       [j.storeId, j.printerId, j.kind, j.orderId ?? null, j.ticketId ?? null, j.paymentId ?? null, Buffer.from(j.bytes), j.preview, !!j.reprintReason, j.reprintReason ?? null, j.by ?? null]);
-    return r.rows[0]?.id ?? null;
+    const id = r.rows[0]?.id ?? null;
+    if (id) this.ws.emit(j.storeId, WS_EVENTS.PRINT_JOB_CHANGED, id, { jobId: id, created: true });
+    return id;
   }
 
   async enqueueKitchen(storeId: string, ticketId: string) {
@@ -205,6 +217,49 @@ export class PrintService implements OnModuleInit, OnModuleDestroy {
     return j;
   }
 
+  private async markFailed(jobId: string, attempts: number, error: string) {
+    const msg = error.slice(0, 300);
+    const final = attempts >= this.cfg.printMaxAttempts;
+    await this.db.query(
+      `UPDATE print_jobs SET status=$2, last_error=$3, next_attempt_at=now() + ($4 || ' milliseconds')::interval WHERE id=$1`,
+      [jobId, final ? 'FAILED' : 'PENDING', msg, String(backoffMs(attempts))]);
+    this.log.warn(`cetak ${jobId} gagal (percobaan ${attempts}): ${msg}`);
+  }
+
+  /**
+   * Printer Bluetooth: tablet pemilik mengambil pekerjaan yang jatuh tempo (status -> PRINTING, percobaan +1).
+   * Hanya pekerjaan milik printer yang terdaftar pada perangkat pemanggil.
+   */
+  async claimForDevice(a: Actor, limit = 5) {
+    if (!a.deviceId) throw badRequest('DEVICE_REQUIRED', 'Header X-Device-Id diperlukan');
+    // Sewa (lease) 60 dtk: tablet yang mati/putus sebelum melapor tidak menahan pekerjaan selamanya.
+    await this.db.query(
+      `UPDATE print_jobs j SET status = CASE WHEN j.attempts >= $3 THEN 'FAILED' ELSE 'PENDING' END, last_error='Tablet tidak melaporkan hasil cetak'
+         FROM printers p WHERE p.id=j.printer_id AND p.owner_device_id=$1 AND j.store_id=$2 AND j.status='PRINTING' AND j.next_attempt_at < now() - interval '60 seconds'`,
+      [a.deviceId, a.storeId, this.cfg.printMaxAttempts]);
+    const rows = (await this.db.query<{ id: string; kind: string; order_id: string | null; content: Buffer; attempts: number }>(
+      `UPDATE print_jobs j SET status='PRINTING', next_attempt_at=now(), attempts=j.attempts+1
+        WHERE j.id IN (SELECT pj.id FROM print_jobs pj JOIN printers pp ON pp.id=pj.printer_id
+                        WHERE pj.store_id=$1 AND pj.status='PENDING' AND pj.next_attempt_at <= now()
+                          AND pp.transport='BLUETOOTH' AND pp.is_active AND pp.owner_device_id=$2
+                        ORDER BY pj.created_at LIMIT $3 FOR UPDATE OF pj SKIP LOCKED)
+        RETURNING j.id, j.kind, j.order_id, j.content, j.attempts`, [a.storeId, a.deviceId, limit])).rows;
+    return rows.map((r) => ({ id: r.id, kind: r.kind, orderId: r.order_id, attempts: r.attempts, dataBase64: r.content.toString('base64') }));
+  }
+
+  /** Tablet melaporkan hasil: ok -> SENT; gagal -> antre ulang dengan backoff, lalu FAILED setelah batas percobaan. */
+  async reportResult(a: Actor, jobId: string, dto: JobResultDto) {
+    const j = (await this.db.query<{ status: string; attempts: number; store_id: string }>(
+      `SELECT j.status, j.attempts, j.store_id FROM print_jobs j JOIN printers p ON p.id=j.printer_id
+        WHERE j.id=$1 AND j.store_id=$2 AND p.transport='BLUETOOTH' AND p.owner_device_id IS NOT DISTINCT FROM $3`, [jobId, a.storeId, a.deviceId])).rows[0];
+    if (!j) throw notFound('Pekerjaan cetak');
+    if (j.status !== 'PRINTING') throw conflict('NOT_PRINTING', 'Pekerjaan tidak sedang dalam proses cetak');
+    if (dto.ok) await this.db.query(`UPDATE print_jobs SET status='SENT', sent_at=now(), last_error=NULL WHERE id=$1`, [jobId]);
+    else await this.markFailed(jobId, j.attempts, dto.error || 'Gagal mencetak lewat Bluetooth');
+    this.ws.emit(a.storeId, WS_EVENTS.PRINT_JOB_CHANGED, jobId, { jobId });
+    return this.getJob(a.storeId, jobId);
+  }
+
   /** Pekerjaan yang tertahan di PRINTING (proses mati saat mengirim) dikembalikan ke antrean. */
   async recoverStale() {
     await this.db.query(`UPDATE print_jobs SET status='PENDING' WHERE status='PRINTING' AND next_attempt_at < now() - interval '60 seconds'`);
@@ -220,7 +275,8 @@ export class PrintService implements OnModuleInit, OnModuleDestroy {
         const job = (await this.db.query<{ id: string; store_id: string; content: Buffer; attempts: number; host: string; port: number }>(
           `UPDATE print_jobs j SET status='PRINTING', next_attempt_at=now(), attempts=j.attempts+1
             FROM printers p
-           WHERE j.id = (SELECT id FROM print_jobs WHERE status='PENDING' AND next_attempt_at <= now() ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) AND p.id=j.printer_id
+           WHERE j.id = (SELECT pj.id FROM print_jobs pj JOIN printers pp ON pp.id=pj.printer_id
+                          WHERE pj.status='PENDING' AND pj.next_attempt_at <= now() AND pp.transport='LAN' ORDER BY pj.created_at LIMIT 1 FOR UPDATE OF pj SKIP LOCKED) AND p.id=j.printer_id
            RETURNING j.id, j.store_id, j.content, j.attempts, p.host, p.port`)).rows[0];
         if (!job) break;
         n++;
@@ -229,12 +285,7 @@ export class PrintService implements OnModuleInit, OnModuleDestroy {
           await sendToPrinter(job.host, job.port, job.content, this.cfg.printTimeoutMs);
           await this.db.query(`UPDATE print_jobs SET status='SENT', sent_at=now(), last_error=NULL WHERE id=$1`, [job.id]);
         } catch (e) {
-          const msg = (e as Error).message.slice(0, 300);
-          const final = job.attempts >= this.cfg.printMaxAttempts;
-          await this.db.query(
-            `UPDATE print_jobs SET status=$2, last_error=$3, next_attempt_at=now() + ($4 || ' milliseconds')::interval WHERE id=$1`,
-            [job.id, final ? 'FAILED' : 'PENDING', msg, String(backoffMs(job.attempts))]);
-          this.log.warn(`cetak ${job.id} gagal (percobaan ${job.attempts}): ${msg}`);
+          await this.markFailed(job.id, job.attempts, (e as Error).message);
         }
         this.ws.emit(job.store_id, WS_EVENTS.PRINT_JOB_CHANGED, job.id, { jobId: job.id });
       }
@@ -251,7 +302,7 @@ export class PrintingController {
 
   @Get('printers') @RequirePermissions('printer.manage')
   async printers(@CurrentActor() a: Actor) {
-    return (await this.db.query(`${PRINTER_SQL} WHERE store_id=$1 ORDER BY name`, [a.storeId])).rows;
+    return (await this.db.query(`${PRINTER_SQL} WHERE p.store_id=$1 ORDER BY p.name`, [a.storeId])).rows;
   }
 
   @Get('printers/stations') @RequirePermissions('printer.manage')
@@ -261,7 +312,8 @@ export class PrintingController {
 
   @Post('printers') @HttpCode(200) @RequirePermissions('printer.manage')
   async create(@CurrentActor() a: Actor, @Body() dto: CreatePrinterDto) {
-    if (!isAllowedPrinterHost(dto.host)) throw badRequest('PRINTER_HOST_NOT_ALLOWED', 'Host printer harus alamat IPv4 jaringan lokal (10.x, 172.16-31.x, 192.168.x)');
+    if ((dto.transport ?? 'LAN') === 'BLUETOOTH') return this.createBluetooth(a, dto);
+    if (!dto.host || !isAllowedPrinterHost(dto.host)) throw badRequest('PRINTER_HOST_NOT_ALLOWED', 'Host printer harus alamat IPv4 jaringan lokal (10.x, 172.16-31.x, 192.168.x)');
     if (dto.stationId && dto.role !== 'KITCHEN') throw badRequest('VALIDATION_ERROR', 'Stasiun hanya untuk printer dapur');
     if (dto.role === 'KITCHEN' && !dto.stationId) throw badRequest('STATION_REQUIRED', 'Printer dapur harus dikaitkan ke stasiun dapur');
     return this.db.tx(async (c) => {
@@ -276,7 +328,27 @@ export class PrintingController {
         throw e;
       }
       await this.audit.log(a, a.storeId, 'printer.created', 'printer', id, { name: dto.name, role: dto.role, host: dto.host, port: dto.port ?? 9100 }, c);
-      return (await c.query(`${PRINTER_SQL} WHERE id=$1`, [id])).rows[0];
+      return (await c.query(`${PRINTER_SQL} WHERE p.id=$1`, [id])).rows[0];
+    });
+  }
+
+  /** Printer Bluetooth terpasang pada tablet yang sedang dipakai (perangkat pemanggil). Hanya struk. */
+  private async createBluetooth(a: Actor, dto: CreatePrinterDto) {
+    if (dto.role !== 'RECEIPT') throw badRequest('BLUETOOTH_RECEIPT_ONLY', 'Printer Bluetooth hanya untuk struk kasir');
+    if (!a.deviceId) throw badRequest('DEVICE_REQUIRED', 'Printer Bluetooth harus didaftarkan dari tablet yang memasangnya (X-Device-Id)');
+    return this.db.tx(async (c) => {
+      if (!(await c.query('SELECT 1 FROM devices WHERE id=$1 AND store_id=$2', [a.deviceId, a.storeId])).rows[0]) throw notFound('Perangkat');
+      let id: string;
+      try {
+        id = (await c.query<{ id: string }>(
+          `INSERT INTO printers(store_id,name,role,transport,host,port,paper_width_mm,owner_device_id) VALUES ($1,$2,'RECEIPT','BLUETOOTH',NULL,9100,$3,$4) RETURNING id`,
+          [a.storeId, dto.name.trim(), dto.paperWidthMm ?? 80, a.deviceId])).rows[0].id;
+      } catch (e) {
+        if ((e as { code?: string }).code === '23505') throw conflict('PRINTER_NAME_EXISTS', 'Nama printer sudah dipakai');
+        throw e;
+      }
+      await this.audit.log(a, a.storeId, 'printer.created', 'printer', id, { name: dto.name, role: 'RECEIPT', transport: 'BLUETOOTH', ownerDeviceId: a.deviceId }, c);
+      return (await c.query(`${PRINTER_SQL} WHERE p.id=$1`, [id])).rows[0];
     });
   }
 
@@ -285,12 +357,13 @@ export class PrintingController {
     if (dto.host && !isAllowedPrinterHost(dto.host)) throw badRequest('PRINTER_HOST_NOT_ALLOWED', 'Host printer harus alamat IPv4 jaringan lokal (10.x, 172.16-31.x, 192.168.x)');
     return this.db.tx(async (c) => {
       const r = await c.query(
-        `UPDATE printers SET name=COALESCE($3,name), station_id=COALESCE($4,station_id), host=COALESCE($5,host), port=COALESCE($6,port),
+        `UPDATE printers SET name=COALESCE($3,name), station_id=COALESCE($4,station_id), host=CASE WHEN transport='LAN' THEN COALESCE($5,host) ELSE host END,
+                port=CASE WHEN transport='LAN' THEN COALESCE($6,port) ELSE port END,
                 paper_width_mm=COALESCE($7,paper_width_mm), is_active=COALESCE($8,is_active), updated_at=now() WHERE id=$1 AND store_id=$2 RETURNING id`,
         [id, a.storeId, dto.name?.trim() ?? null, dto.stationId ?? null, dto.host ?? null, dto.port ?? null, dto.paperWidthMm ?? null, dto.isActive ?? null]);
       if (!r.rows[0]) throw notFound('Printer');
       await this.audit.log(a, a.storeId, 'printer.updated', 'printer', id, { ...dto }, c);
-      return (await c.query(`${PRINTER_SQL} WHERE id=$1`, [id])).rows[0];
+      return (await c.query(`${PRINTER_SQL} WHERE p.id=$1`, [id])).rows[0];
     });
   }
 
@@ -304,6 +377,13 @@ export class PrintingController {
       `${JOB_SQL} WHERE j.store_id=$1 AND ($2::uuid IS NULL OR j.order_id=$2) AND ($3::text IS NULL OR j.status=$3) ORDER BY j.created_at DESC LIMIT $4`,
       [a.storeId, orderId && /^[0-9a-f-]{36}$/i.test(orderId) ? orderId : null, status ?? null, lim])).rows;
   }
+
+  /** Dipanggil tablet pemilik printer Bluetooth. Izin dasar kasir; dibatasi ke printer milik perangkat pemanggil. */
+  @Post('print-jobs/claim') @HttpCode(200) @RequirePermissions('table.view')
+  claim(@CurrentActor() a: Actor, @Body() dto: ClaimDto) { return this.svc.claimForDevice(a, dto.limit ?? 5); }
+
+  @Post('print-jobs/:id/result') @HttpCode(200) @RequirePermissions('table.view')
+  result(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: JobResultDto) { return this.svc.reportResult(a, id, dto); }
 
   @Post('print-jobs/receipt') @HttpCode(200) @RequirePermissions('print.reprint')
   reprint(@CurrentActor() a: Actor, @Body() dto: ReprintDto) { return this.svc.reprintReceipt(a, dto); }
