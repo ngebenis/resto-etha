@@ -14,7 +14,7 @@ const ROLE_DEFS: Record<string, { name: string; perms: Permission[] }> = {
   },
   CASHIER: {
     name: 'Cashier',
-    perms: ['table.view', 'menu.view', 'order.create', 'order.update', 'order.move_table', 'order.split_merge', 'kitchen.view', 'payment.cash', 'payment.qris.verify', 'cash_session.manage', 'print.reprint', 'expense.create', 'consignment.record'],
+    perms: ['table.view', 'menu.view', 'order.create', 'order.update', 'order.move_table', 'order.split_merge', 'kitchen.view', 'payment.cash', 'payment.qris.verify', 'cash_session.manage', 'print.reprint', 'expense.create', 'consignment.record', 'cash.movement', 'bank.view'],
   },
   KITCHEN: { name: 'Kitchen', perms: ['kitchen.view', 'kitchen.update', 'menu.view', 'table.view'] },
   INVENTORY: { name: 'Inventory', perms: ['menu.view', 'inventory.view', 'inventory.manage', 'inventory.waste'] },

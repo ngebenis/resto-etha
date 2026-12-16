@@ -42,7 +42,7 @@ Penjual lain menitipkan dagangan; pelanggan membayarnya lewat **QRIS restoran**,
 - Belum: penitip dibayar lewat transfer/bank (saat ini hanya tunai dari laci), dan setoran tunai penitip tanpa QRIS.
 
 ## Izin bawaan
-Owner dan Manager: semuanya. Supervisor: `cash.movement` dan `bank.view`. Kasir: tidak ada (kasir hanya melihat total uang masuk di ringkasan tutup shift). Ubah lewat tab Role & izin.
+Owner dan Manager: semuanya. Supervisor dan Kasir: `cash.movement` dan `bank.view`. Keputusan owner: peran supervisor tidak dipakai karena kasir adalah owner sendiri, sehingga kasir boleh mencatat cash-in. Pada database yang sudah berjalan, seed tidak mengubah role yang ada: tambahkan izin lewat tab Role & izin. Ubah lewat tab Role & izin bila nanti ada kasir lain.
 
 ## Belum ada / perlu keputusan
 - Setor tunai ke rekening, penarikan owner, dan tukar receh.

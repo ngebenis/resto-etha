@@ -3,10 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { Client, pool, resetState, startApp } from './helpers';
 
 let app: INestApplication;
-let mgr: Client; let kasir: Client;
+let mgr: Client; let kasir: Client; let dapur: Client;
 beforeAll(async () => { app = await startApp(); });
 afterAll(async () => { await app.close(); await pool.end(); });
-beforeEach(async () => { await resetState(); mgr = await new Client(app).login('manager'); kasir = await new Client(app).login('kasir'); });
+beforeEach(async () => { await resetState(); mgr = await new Client(app).login('manager'); kasir = await new Client(app).login('kasir'); dapur = await new Client(app).login('dapur'); });
 
 const today = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
 async function bank(opening = 1_000_000) { return (await mgr.post('/bank/accounts', { name: 'BCA Operasional', bankName: 'BCA', accountHint: '1234', openingBalance: opening, openingDate: today() })).body.data; }
@@ -14,8 +14,8 @@ async function shift(opening = 200_000) { await kasir.post('/cash-sessions/open'
 const audit = async (a: string) => (await pool.query('SELECT 1 FROM audit_logs WHERE action=$1', [a])).rowCount;
 
 describe('rekening bank', () => {
-  it('izin: kasir 403; manager buat rekening; saldo buku = saldo awal; nama unik; tanggal masa depan ditolak', async () => {
-    expect((await kasir.get('/bank/accounts')).status).toBe(403);
+  it('izin: tanpa izin 403; manager buat rekening; saldo buku = saldo awal; nama unik; tanggal masa depan ditolak', async () => {
+    expect((await dapur.get('/bank/accounts')).status).toBe(403);
     const acc = await bank();
     expect(acc).toMatchObject({ name: 'BCA Operasional', openingBalance: 1_000_000, bookBalance: 1_000_000, isActive: true });
     expect((await mgr.post('/bank/accounts', { name: 'bca operasional', openingBalance: 0, openingDate: today() })).body.error.code).toBe('ACCOUNT_NAME_EXISTS');
@@ -54,11 +54,11 @@ describe('rekening bank', () => {
 });
 
 describe('cash-in laci', () => {
-  it('tarik ATM: kurangi rekening, tambah kas laci, satu transaksi; kasir tanpa izin 403', async () => {
+  it('tarik ATM: kurangi rekening, tambah kas laci, satu transaksi; tanpa izin 403', async () => {
     const acc = await bank();
     const s = await shift(200_000);
     const body = { id: randomUUID(), cashSessionId: s.id, kind: 'ATM_WITHDRAWAL', amount: 1_000_000, description: 'Untuk gaji karyawan', bankAccountId: acc.id };
-    expect((await kasir.post('/cash/movements', body)).status).toBe(403);
+    expect((await dapur.post('/cash/movements', body)).status).toBe(403);
     const r = await mgr.post('/cash/movements', body);
     expect(r.status).toBe(200);
     expect(r.body.data).toMatchObject({ kind: 'ATM_WITHDRAWAL', amount: 1_000_000, status: 'POSTED', bankAccountName: 'BCA Operasional' });
@@ -136,11 +136,11 @@ describe('laporan arus kas dan rekening', () => {
     const bk = (await mgr.get('/reports/bank')).body.data;
     expect(bk.rows[0]).toMatchObject({ opening: 2_000_000, qris: 120_000, atm: 700_000, fee: 6_500, closing: 2_000_000 + 120_000 - 700_000 - 6_500 });
     expect(bk.atmCheck[2].amount).toBe(0);
-    expect((await kasir.get('/reports/bank')).status).toBe(403);
+    expect((await dapur.get('/reports/bank')).status).toBe(403);
     for (const t of ['cashflow', 'bank']) {
       for (const f of ['pdf', 'xlsx']) expect((await mgr.get(`/reports/${t}/${f}`)).status).toBe(200);
     }
-    expect((await kasir.get('/reports/bank/pdf')).status).toBe(403);
+    expect((await dapur.get('/reports/bank/pdf')).status).toBe(403);
   });
 });
 
