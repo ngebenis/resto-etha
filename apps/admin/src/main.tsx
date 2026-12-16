@@ -5,8 +5,10 @@ import { useApp } from './lib/store';
 import { Toast } from './lib/ui';
 import { Devices } from './pages/Devices';
 import { Menu } from './pages/Menu';
+import { Printers } from './pages/Printers';
 import { Reports } from './pages/Reports';
 import { Roles } from './pages/Roles';
+import { Tables } from './pages/Tables';
 import { Users } from './pages/Users';
 import './index.css';
 
@@ -29,6 +31,8 @@ const TABS = [
   ['roles', 'Role & izin', 'role.manage', Roles],
   ['devices', 'Perangkat', 'device.manage', Devices],
   ['menu', 'Menu & modifier', 'menu.view', Menu],
+  ['tables', 'Meja', 'table.view', Tables],
+  ['printers', 'Printer', 'printer.manage', Printers],
   ['reports', 'Laporan', 'report.view', Reports],
 ] as const;
 

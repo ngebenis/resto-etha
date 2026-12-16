@@ -17,3 +17,8 @@ Belum ada: laporan/dashboard angka (masih di modal POS), mengelola meja/denah da
 
 ## Laporan
 Tab **Laporan** (izin `report.view`; tab Gaji butuh `hr.view`) memakai endpoint `/reports/*` yang sama dengan aplikasi POS, jadi angkanya identik: ringkasan, penjualan, produk/kategori, pembayaran (dengan rekonsiliasi), kasir, batal & refund, pengeluaran, gaji, shift, pembelian, dan stok. Penjualan dihitung menurut tanggal order dibayar; angka ini bukan laba. Uji: `scripts/e2e-admin-reports.cjs`.
+
+## Meja & printer
+- **Meja** (izin `table.view` untuk melihat, `table.manage` untuk mengubah): tambah meja (nomor, nama, kapasitas, bentuk; masuk ke area pertama), ubah nama/kapasitas, nonaktifkan/aktifkan. Meja dengan order aktif ditolak server saat dinonaktifkan. Posisi dan ukuran di denah tetap diatur lewat mode edit di POS (butuh `table.layout.edit` dan kontrol revisi).
+- **Printer** (izin `printer.manage`): tambah, ubah nama/IP/port/lebar kertas, nonaktifkan, cetak tes, lihat pekerjaan cetak terakhir dan coba ulang yang gagal. IP harus IPv4 (validasi di server). Belum diuji dengan printer fisik.
+- Uji: `scripts/e2e-admin-devices.cjs`.

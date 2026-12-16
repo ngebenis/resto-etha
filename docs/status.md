@@ -3,7 +3,7 @@
 | Fase | Status | Catatan |
 |---|---|---|
 | 0 Assessment | ✅ | Repo kosong saat mulai |
-| 1 Foundation | ✅ sebagian | Monorepo, lint, typecheck, test, NestJS, PostgreSQL+migrasi, skeleton POS & KDS, health. **Dashboard admin ✅ (`apps/admin`, port 5175: pengguna, role & izin, perangkat, menu & modifier, laporan; lihat `docs/admin.md`).** Docker Compose ditulis tapi **belum diuji** (tidak ada Docker daemon di lingkungan dev) |
+| 1 Foundation | ✅ sebagian | Monorepo, lint, typecheck, test, NestJS, PostgreSQL+migrasi, skeleton POS & KDS, health. **Dashboard admin ✅ (`apps/admin`, port 5175: pengguna, role & izin, perangkat, menu & modifier, laporan, meja, printer; lihat `docs/admin.md`).** Docker Compose ditulis tapi **belum diuji** (tidak ada Docker daemon di lingkungan dev) |
 | 2 Auth & master data | ✅ sebagian | Login/refresh/logout, role+permission seed, device register saat login, store/area/meja, kategori/produk (+riwayat harga). **API kelola user/role/izin/device ✅ (buat & ubah pengguna, role kustom, atur izin, cegah eskalasi hak, selalu tersisa admin) dan API master modifier ✅ (grup, modifier, tautan ke produk, ikut di katalog). UI kelola user/role/device/modifier ✅ di dashboard admin. Pemilih modifier di POS ✅ (online & offline)** |
 | 3 Floor plan & POS | ✅ sebagian | Denah 17 meja, edit layout drag-drop + revision, order/item/catatan, pindah meja, void dengan alasan. **Split bill per item ✅ dan merge bill ✅ (lihat `docs/split-merge.md`)** |
 | 4 KDS | ✅ | Station, tiket FIFO, delta, status, pembatalan terlihat, realtime + polling. Belum: banyak station UI |
