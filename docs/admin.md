@@ -14,3 +14,6 @@ Aturan yang ditegakkan server: tidak ada eskalasi hak (hanya bisa memberi/mencab
 Role tanpa satu pun izin modul (mis. Kitchen) hanya melihat pesan “tidak punya izin”; Kasir hanya melihat Menu (baca saja).
 
 Belum ada: laporan/dashboard angka (masih di modal POS), mengelola meja/denah dan printer dari admin, riwayat audit log di UI, menghapus (hanya nonaktifkan/sembunyikan).
+
+## Laporan
+Tab **Laporan** (izin `report.view`; tab Gaji butuh `hr.view`) memakai endpoint `/reports/*` yang sama dengan aplikasi POS, jadi angkanya identik: ringkasan, penjualan, produk/kategori, pembayaran (dengan rekonsiliasi), kasir, batal & refund, pengeluaran, gaji, shift, pembelian, dan stok. Penjualan dihitung menurut tanggal order dibayar; angka ini bukan laba. Uji: `scripts/e2e-admin-reports.cjs`.
