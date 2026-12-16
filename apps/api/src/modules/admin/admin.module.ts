@@ -1,5 +1,7 @@
-import { Body, Controller, Get, HttpCode, Injectable, Module, Param, ParseUUIDPipe, Post } from '@nestjs/common';
-import { IsString, MaxLength, MinLength } from 'class-validator';
+import { Body, Controller, Get, HttpCode, Injectable, Module, Param, ParseUUIDPipe, Patch, Post, Put } from '@nestjs/common';
+import { ArrayMaxSize, IsArray, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { PERMISSIONS } from '@resto/shared';
+import { PoolClient } from 'pg';
 import bcrypt from 'bcryptjs';
 import { AuditService } from '../../common/audit.service';
 import { AppError, badRequest, conflict, notFound } from '../../common/errors';
@@ -12,6 +14,25 @@ class ChangePasswordDto {
 }
 class ResetPasswordDto {
   @IsString() @MinLength(8) @MaxLength(128) newPassword!: string;
+}
+
+class CreateUserDto {
+  @Matches(/^[a-z0-9._-]{3,40}$/) username!: string;
+  @IsString() @MinLength(2) @MaxLength(100) fullName!: string;
+  @IsString() @MinLength(8) @MaxLength(128) password!: string;
+  @IsArray() @ArrayMaxSize(10) @IsString({ each: true }) roleCodes!: string[];
+}
+class PatchUserDto {
+  @IsOptional() @IsString() @MinLength(2) @MaxLength(100) fullName?: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(10) @IsString({ each: true }) roleCodes?: string[];
+}
+class CreateRoleDto {
+  @Matches(/^[A-Z][A-Z0-9_]{2,30}$/) code!: string;
+  @IsString() @MinLength(2) @MaxLength(60) name!: string;
+  @IsArray() @ArrayMaxSize(60) @IsIn([...PERMISSIONS], { each: true }) permissions!: string[];
+}
+class SetPermissionsDto {
+  @IsArray() @ArrayMaxSize(60) @IsIn([...PERMISSIONS], { each: true }) permissions!: string[];
 }
 
 const checkStrength = (pw: string, username?: string) => {
@@ -35,6 +56,113 @@ export class AdminService {
       await this.audit.log(a, a.storeId, 'user.password_changed', 'user', a.id, {}, c);
     });
     return { changed: true };
+  }
+
+  /** Aktor hanya boleh memberi role yang izinnya tidak melebihi izin miliknya sendiri (cegah eskalasi hak). */
+  private async resolveRoles(c: PoolClient, a: Actor, codes: string[]) {
+    const uniq = [...new Set(codes)];
+    const rows = (await c.query<{ id: string; code: string; perms: string[] }>(
+      `SELECT r.id, r.code, COALESCE(array_agg(rp.permission_code) FILTER (WHERE rp.permission_code IS NOT NULL), '{}') perms
+         FROM roles r LEFT JOIN role_permissions rp ON rp.role_id=r.id WHERE r.store_id=$1 AND r.code = ANY($2) GROUP BY r.id`, [a.storeId, uniq])).rows;
+    if (rows.length !== uniq.length) throw badRequest('ROLE_INVALID', 'Ada role yang tidak dikenal');
+    for (const r of rows) if (r.perms.some((p) => !a.permissions.includes(p as never))) throw new AppError('FORBIDDEN_ROLE', `Anda tidak boleh memberi role ${r.code} (izinnya melebihi izin Anda)`, 403);
+    return rows;
+  }
+  /** Setelah perubahan, harus tersisa pengguna aktif yang memegang izin kunci. */
+  private async assertAdminsRemain(c: PoolClient, storeId: string) {
+    for (const perm of ['user.manage', 'role.manage']) {
+      const n = (await c.query<{ n: number }>(
+        `SELECT count(DISTINCT u.id)::int n FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN role_permissions rp ON rp.role_id=ur.role_id
+          WHERE u.store_id=$1 AND u.is_active AND rp.permission_code=$2`, [storeId, perm])).rows[0].n;
+      if (n === 0) throw conflict('LAST_ADMIN', `Minimal harus ada satu pengguna aktif dengan izin ${perm}`);
+    }
+  }
+  async createUser(a: Actor, dto: CreateUserDto) {
+    checkStrength(dto.password, dto.username);
+    if (dto.roleCodes.length === 0) throw badRequest('ROLE_INVALID', 'Pilih minimal satu role');
+    const hash = await bcrypt.hash(dto.password, 12);
+    return this.db.tx(async (c) => {
+      const roles = await this.resolveRoles(c, a, dto.roleCodes);
+      let id: string;
+      try {
+        id = (await c.query<{ id: string }>('INSERT INTO users(store_id, username, full_name, password_hash) VALUES ($1,$2,$3,$4) RETURNING id', [a.storeId, dto.username, dto.fullName.trim(), hash])).rows[0].id;
+      } catch (e) {
+        if ((e as { code?: string }).code === '23505') throw conflict('USER_EXISTS', 'Username sudah dipakai');
+        throw e;
+      }
+      for (const r of roles) await c.query('INSERT INTO user_roles(user_id, role_id) VALUES ($1,$2)', [id, r.id]);
+      await this.audit.log(a, a.storeId, 'user.created', 'user', id, { username: dto.username, roles: roles.map((r) => r.code) }, c);
+      return { id, username: dto.username, fullName: dto.fullName.trim(), roles: roles.map((r) => r.code) };
+    });
+  }
+  async patchUser(a: Actor, id: string, dto: PatchUserDto) {
+    return this.db.tx(async (c) => {
+      const u = await this.target(c, a, id);
+      if (dto.fullName !== undefined) await c.query('UPDATE users SET full_name=$2, updated_at=now() WHERE id=$1', [id, dto.fullName.trim()]);
+      const want = dto.roleCodes;
+      if (want) {
+        if (want.length === 0) throw badRequest('ROLE_INVALID', 'Pilih minimal satu role');
+        const before = (await c.query<{ code: string }>('SELECT r.code FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=$1', [id])).rows.map((r) => r.code);
+        const roles = await this.resolveRoles(c, a, want);
+        // role lama yang izinnya melebihi aktor hanya boleh dipertahankan, tidak boleh dicabut diam-diam oleh aktor yang lebih rendah
+        const oldHigh = (await c.query<{ code: string }>(
+          `SELECT DISTINCT r.code FROM user_roles ur JOIN roles r ON r.id=ur.role_id JOIN role_permissions rp ON rp.role_id=r.id
+            WHERE ur.user_id=$1 AND rp.permission_code <> ALL($2)`, [id, a.permissions])).rows.map((r) => r.code);
+        if (oldHigh.some((code) => !want.includes(code))) throw new AppError('FORBIDDEN_ROLE', 'Anda tidak boleh mencabut role yang izinnya melebihi izin Anda', 403);
+        await c.query('DELETE FROM user_roles WHERE user_id=$1', [id]);
+        for (const r of roles) await c.query('INSERT INTO user_roles(user_id, role_id) VALUES ($1,$2)', [id, r.id]);
+        await c.query('UPDATE refresh_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [id]);
+        await this.assertAdminsRemain(c, a.storeId);
+        await this.audit.log(a, a.storeId, 'user.roles_changed', 'user', id, { username: u.username, from: before, to: roles.map((r) => r.code) }, c);
+      }
+      if (dto.fullName !== undefined) await this.audit.log(a, a.storeId, 'user.updated', 'user', id, { fullName: dto.fullName }, c);
+      return { id };
+    });
+  }
+
+  // ---------- role & izin ----------
+  async listPermissions() { return [...PERMISSIONS]; }
+  async listRoles(a: Actor) {
+    return (await this.db.query(
+      `SELECT r.id, r.code, r.name, r.is_system AS "isSystem",
+              COALESCE(array_agg(DISTINCT rp.permission_code) FILTER (WHERE rp.permission_code IS NOT NULL), '{}') AS permissions,
+              (SELECT count(*)::int FROM user_roles ur WHERE ur.role_id=r.id) AS "userCount"
+         FROM roles r LEFT JOIN role_permissions rp ON rp.role_id=r.id WHERE r.store_id=$1 GROUP BY r.id ORDER BY r.is_system DESC, r.code`, [a.storeId])).rows;
+  }
+  private assertGrantable(a: Actor, perms: string[]) {
+    const over = perms.filter((p) => !a.permissions.includes(p as never));
+    if (over.length) throw new AppError('FORBIDDEN_ROLE', `Anda tidak boleh memberi izin yang tidak Anda miliki: ${over.join(', ')}`, 403);
+  }
+  async createRole(a: Actor, dto: CreateRoleDto) {
+    const perms = [...new Set(dto.permissions)];
+    this.assertGrantable(a, perms);
+    return this.db.tx(async (c) => {
+      let id: string;
+      try {
+        id = (await c.query<{ id: string }>('INSERT INTO roles(store_id, code, name, is_system) VALUES ($1,$2,$3,false) RETURNING id', [a.storeId, dto.code, dto.name.trim()])).rows[0].id;
+      } catch (e) {
+        if ((e as { code?: string }).code === '23505') throw conflict('ROLE_EXISTS', 'Kode role sudah dipakai');
+        throw e;
+      }
+      for (const p of perms) await c.query('INSERT INTO role_permissions(role_id, permission_code) VALUES ($1,$2)', [id, p]);
+      await this.audit.log(a, a.storeId, 'role.created', 'role', id, { code: dto.code, permissions: perms }, c);
+      return { id, code: dto.code, name: dto.name.trim(), permissions: perms };
+    });
+  }
+  async setRolePermissions(a: Actor, id: string, dto: SetPermissionsDto) {
+    const perms = [...new Set(dto.permissions)];
+    return this.db.tx(async (c) => {
+      const role = (await c.query<{ code: string }>('SELECT code FROM roles WHERE id=$1 AND store_id=$2 FOR UPDATE', [id, a.storeId])).rows[0];
+      if (!role) throw notFound('Role');
+      const old = (await c.query<{ permission_code: string }>('SELECT permission_code FROM role_permissions WHERE role_id=$1', [id])).rows.map((r) => r.permission_code);
+      // hanya selisih yang perlu izin aktor: menambah izin yang tidak dimiliki / mencabut izin yang tidak dimiliki ditolak
+      this.assertGrantable(a, [...perms.filter((p) => !old.includes(p)), ...old.filter((p) => !perms.includes(p))]);
+      await c.query('DELETE FROM role_permissions WHERE role_id=$1', [id]);
+      for (const p of perms) await c.query('INSERT INTO role_permissions(role_id, permission_code) VALUES ($1,$2)', [id, p]);
+      await this.assertAdminsRemain(c, a.storeId);
+      await this.audit.log(a, a.storeId, 'role.permissions_changed', 'role', id, { code: role.code, added: perms.filter((p) => !old.includes(p)), removed: old.filter((p) => !perms.includes(p)) }, c);
+      return { id, code: role.code, permissions: perms };
+    });
   }
 
   async listUsers(a: Actor) {
@@ -107,6 +235,18 @@ export class AdminController {
 
   @Get('users') @RequirePermissions('user.manage')
   users(@CurrentActor() a: Actor) { return this.svc.listUsers(a); }
+  @Post('users') @HttpCode(200) @RequirePermissions('user.manage')
+  createUser(@CurrentActor() a: Actor, @Body() dto: CreateUserDto) { return this.svc.createUser(a, dto); }
+  @Patch('users/:id') @RequirePermissions('user.manage')
+  patchUser(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PatchUserDto) { return this.svc.patchUser(a, id, dto); }
+  @Get('permissions') @RequirePermissions('role.manage')
+  permissions() { return this.svc.listPermissions(); }
+  @Get('roles') @RequirePermissions('role.manage')
+  roles(@CurrentActor() a: Actor) { return this.svc.listRoles(a); }
+  @Post('roles') @HttpCode(200) @RequirePermissions('role.manage')
+  createRole(@CurrentActor() a: Actor, @Body() dto: CreateRoleDto) { return this.svc.createRole(a, dto); }
+  @Put('roles/:id/permissions') @RequirePermissions('role.manage')
+  setPerms(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SetPermissionsDto) { return this.svc.setRolePermissions(a, id, dto); }
   @Post('users/:id/reset-password') @HttpCode(200) @RequirePermissions('user.manage')
   reset(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ResetPasswordDto) { return this.svc.resetPassword(a, id, dto); }
   @Post('users/:id/deactivate') @HttpCode(200) @RequirePermissions('user.manage')

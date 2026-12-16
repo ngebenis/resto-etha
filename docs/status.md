@@ -4,7 +4,7 @@
 |---|---|---|
 | 0 Assessment | ✅ | Repo kosong saat mulai |
 | 1 Foundation | ✅ sebagian | Monorepo, lint, typecheck, test, NestJS, PostgreSQL+migrasi, skeleton POS & KDS, health. **Admin dashboard belum ada.** Docker Compose ditulis tapi **belum diuji** (tidak ada Docker daemon di lingkungan dev) |
-| 2 Auth & master data | ✅ sebagian | Login/refresh/logout, role+permission seed, device register saat login, store/area/meja, kategori/produk (+riwayat harga). **Belum ada API/UI kelola user, role, device; modifier hanya skema + validasi di order (belum ada API master modifier)** |
+| 2 Auth & master data | ✅ sebagian | Login/refresh/logout, role+permission seed, device register saat login, store/area/meja, kategori/produk (+riwayat harga). **API kelola user/role/izin/device ✅ (buat & ubah pengguna, role kustom, atur izin, cegah eskalasi hak, selalu tersisa admin) dan API master modifier ✅ (grup, modifier, tautan ke produk, ikut di katalog). Belum: UI kelola user/role/device dan UI modifier (admin dashboard), pemilih modifier di POS/offline** |
 | 3 Floor plan & POS | ✅ sebagian | Denah 17 meja, edit layout drag-drop + revision, order/item/catatan, pindah meja, void dengan alasan. **Belum: split/merge bill** |
 | 4 KDS | ✅ | Station, tiket FIFO, delta, status, pembatalan terlihat, realtime + polling. Belum: banyak station UI |
 | 5 Pembayaran & shift | ✅ sebagian | Tunai, QRIS statis, snapshot charge, shift & selisih. Refund/koreksi order lunas ✅ (tunai & QRIS). **Belum: approval supervisor untuk tutup shift, `cash_movements`, laporan rekonsiliasi** |
