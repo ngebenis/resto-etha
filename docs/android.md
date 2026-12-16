@@ -46,7 +46,7 @@ Catatan: kode belum di-minify (`minifyEnabled false`); web bundle tetap terbaca 
 - **Penyimpanan offline memakai IndexedDB di WebView, bukan plugin SQLite**. CLAUDE.md menyebut SQLite; alur offline/outbox sudah teruji di atas IndexedDB (`docs/offline.md`), jadi tidak ditulis ulang. Data tetap ada selama aplikasi tidak di-uninstall atau datanya dihapus; belum diuji di perangkat nyata. Migrasi ke SQLite bisa dilakukan bila terbukti perlu.
 - Printer dicetak dari **server** lewat LAN (bukan dari tablet), jadi tidak butuh plugin native.
 - **APK rilis**: lihat bagian "APK rilis" di bawah. Keystore dibuat dan disimpan oleh owner; tidak pernah di-commit.
-- Ikon dan splash masih bawaan Capacitor. Orientasi mengikuti sensor (belum dikunci); tentukan saat deployment.
+- Ikon dan splash masih bawaan Capacitor. Orientasi POS dikunci **landscape** (`sensorLandscape`: boleh terbalik 180°, tidak pernah portrait). KDS berjalan di browser sehingga orientasinya mengikuti pengaturan tablet dapur (aktifkan kunci putar layar di Android).
 
 ## Yang diuji
 - `assembleDebug` berhasil; isi APK diperiksa (paket, label, permission INTERNET, bundel web, `usesCleartextTraffic=true`).
