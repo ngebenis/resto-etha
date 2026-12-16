@@ -1,8 +1,11 @@
-import { Controller, Get, Injectable, Module, Query } from '@nestjs/common';
+import { Controller, Get, Injectable, Module, Param, Query } from '@nestjs/common';
 import { isValidDate } from '../../common/dates';
-import { badRequest } from '../../common/errors';
+import { badRequest, notFound } from '../../common/errors';
 import { Actor, CurrentActor, RequirePermissions } from '../../common/request-context';
 import { DbService } from '../../db/db.service';
+import { AuditService } from '../../common/audit.service';
+import { renderPdf } from './reports.pdf';
+import { REPORT_PDF_TYPES, ReportPdfType, buildReportSpec } from './reports.pdf-specs';
 
 /**
  * Definisi KPI (juga di docs/reports.md):
@@ -201,9 +204,39 @@ export class ReportsService {
   }
 }
 
+export interface PdfResult { filename: string; contentType: 'application/pdf'; dataBase64: string; bytes: number }
+
 @Controller('reports')
 export class ReportsController {
-  constructor(private readonly svc: ReportsService) {}
+  constructor(private readonly svc: ReportsService, private readonly db: DbService, private readonly audit: AuditService) {}
+
+  /** PDF dibuat dari data ReportsService yang sama dengan layar laporan. Dikirim sebagai base64 dalam envelope agar klien (token/refresh) tidak berubah. */
+  private async pdf(a: Actor, type: ReportPdfType, f?: string, t?: string, by?: string): Promise<PdfResult> {
+    if (by && by !== 'product' && by !== 'category') throw badRequest('VALIDATION_ERROR', 'by harus product atau category');
+    const svc = this.svc;
+    let data: Record<string, unknown>; let from: string; let to: string;
+    if (type === 'dashboard') { const d = await svc.dashboard(a.storeId, t); data = d as unknown as Record<string, unknown>; from = to = d.date; }
+    else {
+      const r = await svc.range(a.storeId, f, t); from = r.from; to = r.to;
+      const byType = by as 'product' | 'category' | undefined;
+      data = (type === 'products' ? await svc.products(a.storeId, r, byType ?? 'product') : await (svc[type] as (s: string, r: Range) => Promise<unknown>).call(svc, a.storeId, r)) as Record<string, unknown>;
+    }
+    const st = (await this.db.query<{ name: string; tz: string; now: string }>(
+      `SELECT name, timezone AS tz, to_char(now() AT TIME ZONE timezone, 'DD/MM/YYYY HH24:MI') AS now FROM stores WHERE id=$1`, [a.storeId])).rows[0];
+    const spec = buildReportSpec(type, data, { storeName: st.name, tz: st.tz, generatedAt: st.now, generatedBy: a.fullName }, { by: by as 'product' | 'category' | undefined });
+    const buf = await renderPdf(spec);
+    const suffix = from === to ? from : `${from}_${to}`;
+    await this.audit.log(a, a.storeId, 'report.exported', 'report', type, { format: 'pdf', from, to, bytes: buf.length });
+    return { filename: `laporan-${type}${type === 'products' && by === 'category' ? '-kategori' : ''}-${suffix}.pdf`, contentType: 'application/pdf', dataBase64: buf.toString('base64'), bytes: buf.length };
+  }
+
+  @Get('payroll/pdf') @RequirePermissions('hr.view')
+  payrollPdf(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.pdf(a, 'payroll', f, t); }
+  @Get(':type/pdf') @RequirePermissions('report.view')
+  anyPdf(@CurrentActor() a: Actor, @Param('type') type: string, @Query('from') f?: string, @Query('to') t?: string, @Query('date') date?: string, @Query('by') by?: string) {
+    if (!(REPORT_PDF_TYPES as readonly string[]).includes(type) || type === 'payroll') throw notFound('Jenis laporan');
+    return this.pdf(a, type as ReportPdfType, f, type === 'dashboard' ? (date ?? t) : t, by);
+  }
   private r(a: Actor, from?: string, to?: string) { return this.svc.range(a.storeId, from, to); }
 
   @Get('dashboard') @RequirePermissions('report.view')

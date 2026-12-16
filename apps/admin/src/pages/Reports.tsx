@@ -15,6 +15,13 @@ type Tab = (typeof TABS)[number][0];
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
 const shift = (d: string, n: number) => { const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const rp = (v: unknown) => formatRupiah(Number(v));
+function saveBase64(filename: string, b64: string, type = 'application/pdf') {
+  const bin = atob(b64); const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  const a = document.createElement('a'); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
 const dt = (v: unknown) => (v ? new Date(String(v)).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'short', timeStyle: 'short' }) : '—');
 
 type Col = [string, string, ((v: unknown, r: Row) => string)?];
@@ -42,6 +49,7 @@ export function Reports() {
   const [by, setBy] = useState<'product' | 'category'>('product');
   const [data, setData] = useState<Rep | null>(null);
   const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -51,6 +59,15 @@ export function Reports() {
     } catch (e) { setData(null); fail(e); } finally { setLoading(false); }
   }, [tab, from, to, by, fail]);
   useEffect(() => { void load(); }, [load]);
+
+  const exportPdf = async () => {
+    setExporting(true);
+    try {
+      const q = tab === 'dashboard' ? `?date=${to}` : `?from=${from}&to=${to}${tab === 'products' ? `&by=${by}` : ''}`;
+      const r = await api.get<{ filename: string; dataBase64: string }>(`/reports/${tab}/pdf${q}`);
+      saveBase64(r.filename, r.dataBase64);
+    } catch (e) { fail(e); } finally { setExporting(false); }
+  };
 
   const rows = (data?.rows ?? []) as Row[];
   return (
@@ -64,6 +81,7 @@ export function Reports() {
         <input id="rp-to" type="date" className="inp" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} />
         {tab === 'products' && <select aria-label="Kelompokkan" className="inp" value={by} onChange={(e) => setBy(e.target.value as 'product' | 'category')}><option value="product">Per produk</option><option value="category">Per kategori</option></select>}
         {loading && <span className="text-slate-500">Memuat…</span>}
+        <button className="btn btn-ghost !min-h-10 ml-auto" disabled={loading || exporting || !data} onClick={exportPdf}>{exporting ? 'Membuat PDF…' : 'Unduh PDF'}</button>
       </div>
       <p className="mb-3 rounded-lg bg-slate-50 p-2 text-xs text-slate-600">
         Penjualan dihitung menurut tanggal order <strong>dibayar</strong> (zona waktu toko). Bersih = total ditagih − refund. Angka ini <strong>bukan laba</strong> (HPP/stok terpakai belum dihitung).

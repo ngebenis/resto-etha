@@ -40,6 +40,15 @@ async function call(t, method, path, body) {
     await page.getByRole('cell', { name: 'Total' }).waitFor();
     await page.getByRole('cell', { name: 'Rp50.000' }).first().waitFor();
     log('laporan penjualan: total Rp50.000');
+    {
+      const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Unduh PDF' }).click()]);
+      assert.match(dl.suggestedFilename(), /^laporan-sales-.*\.pdf$/);
+      const file = `${shots}/laporan-penjualan.pdf`; await dl.saveAs(file);
+      const fs = require('node:fs'); assert.equal(fs.readFileSync(file).subarray(0, 5).toString(), '%PDF-');
+      const txt = require('node:child_process').spawnSync('pdftotext', ['-layout', file, '-'], { encoding: 'utf8' });
+      if (!txt.error) { assert.match(txt.stdout, /Laporan Penjualan/); assert.match(txt.stdout, /Rp50\.000/); }
+      log('Unduh PDF penjualan: berkas PDF valid' + (txt.error ? '' : ', memuat judul dan total Rp50.000'));
+    }
     await page.getByRole('tab', { name: 'Produk', exact: true }).click();
     await page.getByRole('cell', { name: 'Cumi Saus Padang' }).waitFor();
     await page.getByRole('tab', { name: 'Pembayaran' }).click();
