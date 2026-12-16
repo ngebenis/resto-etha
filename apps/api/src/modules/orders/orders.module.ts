@@ -254,7 +254,7 @@ export class OrdersService {
       const drafts = (await c.query<{ id: string; station_id: string | null }>(
         `SELECT i.id, p.station_id FROM order_items i JOIN products p ON p.id=i.product_id WHERE i.order_id=$1 AND i.status='DRAFT' ORDER BY i.created_at, i.id`, [id])).rows;
       if (!drafts.length) throw conflict('NOTHING_TO_SEND', 'Tidak ada item baru untuk dikirim');
-      const defaultStation = (await c.query<{ id: string }>('SELECT id FROM kitchen_stations WHERE store_id=$1 AND is_active ORDER BY name LIMIT 1', [a.storeId])).rows[0]?.id;
+      const defaultStation = (await c.query<{ id: string }>('SELECT id FROM kitchen_stations WHERE store_id=$1 AND is_active ORDER BY (name=\'Dapur Utama\') DESC, name LIMIT 1', [a.storeId])).rows[0]?.id;
       const byStation = new Map<string, string[]>();
       for (const d of drafts) {
         const st = d.station_id ?? defaultStation;

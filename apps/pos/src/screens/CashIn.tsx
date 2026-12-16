@@ -5,7 +5,7 @@ import { useApp } from '../lib/store';
 import { Modal, TextPrompt } from '../lib/ui';
 
 interface Account { id: string; name: string; isActive: boolean; bookBalance: number }
-interface Movement { id: string; kind: string; amount: number; description: string; status: string; bankAccountName: string | null; createdAt: string }
+interface Movement { cashSessionId: string; createdByName: string; id: string; kind: string; amount: number; description: string; status: string; bankAccountName: string | null; createdAt: string }
 const KIND: Record<string, string> = { ATM_WITHDRAWAL: 'Tarik tunai ATM', OWNER_CAPITAL: 'Modal dari owner', OTHER_IN: 'Uang masuk lainnya' };
 
 /** Uang masuk ke laci di luar penjualan (mis. tarik ATM untuk gaji/belanja cash). Bukan penjualan. */
@@ -18,7 +18,7 @@ export function CashInModal({ shiftId, onClose }: { shiftId: string; onClose: ()
   const [voidId, setVoidId] = useState<string | null>(null);
   const load = useCallback(async () => {
     try {
-      const [m, a] = await Promise.all([api.get<Movement[]>(`/cash/movements?sessionId=${shiftId}`), can('bank.view') ? api.get<Account[]>('/bank/accounts') : Promise.resolve([] as Account[])]);
+      const [m, a] = await Promise.all([api.get<Movement[]>('/cash/movements'), can('bank.view') ? api.get<Account[]>('/bank/accounts') : Promise.resolve([] as Account[])]);
       setMoves(m); setAccounts(a.filter((x) => x.isActive));
     } catch (e) { fail(e); }
   }, [shiftId, can, fail]);
@@ -54,9 +54,15 @@ export function CashInModal({ shiftId, onClose }: { shiftId: string; onClose: ()
       </fieldset>
       <h3 className="mb-1 font-semibold">Cash-in shift ini</h3>
       <ul className="space-y-1 text-sm">
-        {moves.map((m) => <li key={m.id} className={`flex justify-between rounded-lg border p-2 ${m.status === 'VOIDED' ? 'text-slate-400 line-through' : ''}`}><span>{KIND[m.kind] ?? m.kind} · {m.description}{m.bankAccountName ? ` (${m.bankAccountName})` : ''}</span><span className="flex items-center gap-2">{formatRupiah(m.amount)}{m.status === 'POSTED' && <button className="btn btn-ghost !min-h-9 text-sm" onClick={() => setVoidId(m.id)}>Batalkan</button>}</span></li>)}
-        {!moves.length && <li className="text-slate-500">Belum ada cash-in.</li>}
+        {moves.filter((m) => m.cashSessionId === shiftId).map((m) => <li key={m.id} className={`flex justify-between rounded-lg border p-2 ${m.status === 'VOIDED' ? 'text-slate-400 line-through' : ''}`}><span>{KIND[m.kind] ?? m.kind} · {m.description}{m.bankAccountName ? ` (${m.bankAccountName})` : ''}</span><span className="flex items-center gap-2">{formatRupiah(m.amount)}{m.status === 'POSTED' && <button className="btn btn-ghost !min-h-9 text-sm" onClick={() => setVoidId(m.id)}>Batalkan</button>}</span></li>)}
+        {!moves.some((m) => m.cashSessionId === shiftId) && <li className="text-slate-500">Belum ada cash-in.</li>}
       </ul>
+      {moves.some((m) => m.cashSessionId !== shiftId) && <>
+        <h3 className="mb-1 mt-4 font-semibold">Riwayat shift sebelumnya <span className="text-sm font-normal text-slate-500">(hanya lihat)</span></h3>
+        <ul className="space-y-1 text-sm">
+          {moves.filter((m) => m.cashSessionId !== shiftId).slice(0, 30).map((m) => <li key={m.id} className={`flex justify-between rounded-lg border p-2 ${m.status === 'VOIDED' ? 'text-slate-400 line-through' : ''}`}>
+            <span>{new Date(m.createdAt).toLocaleDateString('id-ID', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short' })} · {KIND[m.kind] ?? m.kind} · {m.description} · {m.createdByName}</span><span>{formatRupiah(m.amount)}</span></li>)}
+        </ul></>}
       {voidId && (
         <TextPrompt title="Batalkan cash-in" label="Alasan pembatalan (uang dikeluarkan lagi dari laci; tarik ATM dikembalikan ke saldo rekening)" confirmText="Batalkan cash-in" onClose={() => setVoidId(null)}
           onSubmit={async (reason) => {

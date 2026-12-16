@@ -51,3 +51,31 @@ describe('dapur minuman', () => {
     await pool.query(`DELETE FROM products WHERE id IN ($1,$2)`, [p1.id, p2.id]);
   });
 });
+
+describe('kelola stasiun', () => {
+  it('tambah, ganti nama, nonaktifkan; stasiun bawaan terkunci; nonaktif ditolak bila masih ada produk', async () => {
+    expect((await kasir.post('/kitchen/stations', { name: 'Bakar' })).status).toBe(403);
+    const created = await mgr.post('/kitchen/stations', { name: 'Bakar' });
+    expect(created.body.data).toMatchObject({ name: 'Bakar', isActive: true, isDefault: false });
+    const id = created.body.data.id as string;
+    try {
+      expect((await mgr.post('/kitchen/stations', { name: ' bakar ' })).body.error.code).toBe('STATION_NAME_EXISTS');
+      expect((await mgr.patch(`/kitchen/stations/${id}`, { name: 'Bakar Api' })).body.data.name).toBe('Bakar Api');
+      const list = (await mgr.get('/kitchen/stations/manage')).body.data as { id: string; name: string; isDefault: boolean }[];
+      const utama = list.find((x) => x.isDefault)!;
+      expect(utama.name).toBe('Dapur Utama');
+      expect((await mgr.patch(`/kitchen/stations/${utama.id}`, { name: 'Lain' })).body.error.code).toBe('DEFAULT_STATION');
+      expect((await mgr.patch(`/kitchen/stations/${utama.id}`, { isActive: false })).body.error.code).toBe('DEFAULT_STATION');
+      expect((await mgr.patch(`/kitchen/stations/${id}`, { name: 'Dapur Utama' })).status).toBeGreaterThanOrEqual(400);
+      const prod = await productId('Nasi Putih');
+      await pool.query('UPDATE products SET station_id=$1 WHERE id=$2', [id, prod]);
+      expect((await mgr.patch(`/kitchen/stations/${id}`, { isActive: false })).body.error.code).toBe('STATION_HAS_PRODUCTS');
+      await pool.query('UPDATE products SET station_id=$1 WHERE id=$2', [utama.id, prod]);
+      expect((await mgr.patch(`/kitchen/stations/${id}`, { isActive: false })).body.data.isActive).toBe(false);
+      expect((await dapur.get('/kitchen/stations')).body.data.map((x: { name: string }) => x.name)).not.toContain('Bakar Api');
+      expect((await pool.query(`SELECT count(*)::int n FROM audit_logs WHERE action IN ('station.created','station.updated')`)).rows[0].n).toBeGreaterThanOrEqual(3);
+    } finally {
+      await pool.query('DELETE FROM kitchen_stations WHERE id=$1', [id]);
+    }
+  });
+});

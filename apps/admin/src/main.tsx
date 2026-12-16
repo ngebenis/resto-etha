@@ -13,6 +13,7 @@ import { Roles } from './pages/Roles';
 import { Tables } from './pages/Tables';
 import { Bank } from './pages/Bank';
 import { Consignment } from './pages/Consignment';
+import { Stations } from './pages/Stations';
 import { ExpenseCategories } from './pages/ExpenseCategories';
 import { Users } from './pages/Users';
 import './index.css';
@@ -36,6 +37,7 @@ const TABS = [
   ['roles', 'Role & izin', 'role.manage', Roles],
   ['devices', 'Perangkat', 'device.manage', Devices],
   ['menu', 'Menu & modifier', 'menu.view', Menu],
+  ['stations', 'Stasiun dapur', 'menu.manage', Stations],
   ['recipes', 'Resep', 'inventory.view', Recipes],
   ['tables', 'Meja', 'table.view', Tables],
   ['printers', 'Printer', 'printer.manage', Printers],

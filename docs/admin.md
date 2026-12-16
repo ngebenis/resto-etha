@@ -46,3 +46,7 @@ Di tab **Meja** (bagian "Area"; izin `table.manage`, melihat butuh `table.view`)
 - **KDS:** tab "Semua / Dapur Utama / Dapur Minuman" di header; pilihan disimpan di perangkat (`localStorage`), jadi tablet bar cukup memilih sekali. Tablet bar sebaiknya login dengan user dapur yang sama dan memilih tab Dapur Minuman.
 - **Printer dapur:** atur printer dapur per stasiun (tab Printer) agar tiket minuman keluar di bar.
 - Pada database yang sudah berjalan, stasiun "Dapur Minuman" dibuat saat seed dijalankan; produk lama tetap di stasiunnya sampai Anda ubah di tab Menu. Menambah/mengganti nama stasiun lain belum ada UI-nya.
+
+
+## Stasiun dapur
+Tab **Stasiun dapur** (izin `menu.manage`): tambah stasiun, ganti nama, nonaktifkan/aktifkan (`/kitchen/stations/manage`, `POST /kitchen/stations`, `PATCH /kitchen/stations/:id`). "Dapur Utama" bawaan dan terkunci karena menjadi tujuan produk tanpa stasiun. Nonaktif ditolak bila masih ada produk aktif atau item dapur belum selesai disajikan. Produk dipasang ke stasiun di tab Menu; KDS otomatis menampilkan tab stasiun baru.
