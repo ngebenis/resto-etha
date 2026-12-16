@@ -40,10 +40,14 @@ describe('alur POS lengkap (tunai)', () => {
     expect(sent.body.data.items.every((i: { status: string }) => i.status === 'SENT')).toBe(true);
 
     // KDS menerima tiket awal
-    let tickets = (await dapur.get('/kitchen/tickets')).body.data;
+    // Satu order campuran -> satu tiket per stasiun (makanan: Dapur Utama, Es Teh: Dapur Minuman)
+    expect((await dapur.get('/kitchen/tickets')).body.data).toHaveLength(2);
+    const utama = (await pool.query<{ id: string }>(`SELECT id FROM kitchen_stations WHERE name='Dapur Utama'`)).rows[0].id;
+    const byUtama = async () => (await dapur.get(`/kitchen/tickets?stationId=${utama}`)).body.data;
+    let tickets = await byUtama();
     expect(tickets).toHaveLength(1);
     expect(tickets[0]).toMatchObject({ tableNumber: 1, batchNo: 1, additional: false });
-    expect(tickets[0].items).toHaveLength(3);
+    expect(tickets[0].items).toHaveLength(2);
 
     // Dapur mengubah status: NEW -> PREPARING -> READY -> SERVED
     const kid = tickets[0].items[0].id;
@@ -55,7 +59,7 @@ describe('alur POS lengkap (tunai)', () => {
     // Kasir menambah item -> tiket tambahan (delta) batch 2
     await kasir.post(`/orders/${orderId}/items`, { items: [await item('Udang Rebus', 1)] });
     await kasir.post(`/orders/${orderId}/send`);
-    tickets = (await dapur.get('/kitchen/tickets')).body.data;
+    tickets = await byUtama();
     expect(tickets.map((x: { batchNo: number }) => x.batchNo)).toEqual([1, 2]); // FIFO
     expect(tickets[1]).toMatchObject({ additional: true });
     expect(tickets[1].items).toHaveLength(1);
@@ -153,7 +157,7 @@ describe('aturan pembatalan, diskon, pindah meja', () => {
     const ok = await manager.post(`/orders/${orderId}/items/${sentItem.id}/cancel`, { reason: 'pelanggan batal' });
     expect(ok.status).toBe(200);
     const tickets = (await dapur.get('/kitchen/tickets')).body.data;
-    const cancelled = tickets[0].items.find((i: { orderItemId: string }) => i.orderItemId === sentItem.id);
+    const cancelled = tickets.flatMap((t: { items: { orderItemId: string }[] }) => t.items).find((i: { orderItemId: string }) => i.orderItemId === sentItem.id);
     expect(cancelled).toMatchObject({ status: 'CANCELLED', cancelReason: 'pelanggan batal' });
     // jejak tidak dihapus
     expect((await pool.query('SELECT count(*)::int n FROM order_items WHERE id=$1', [sentItem.id])).rows[0].n).toBe(1);

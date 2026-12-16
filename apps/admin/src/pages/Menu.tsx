@@ -7,6 +7,7 @@ import { useApp } from '../lib/store';
 export function Menu() {
   const can = useApp((s) => s.can)('menu.manage');
   const [cat, reloadCat] = useLoad<Catalog>('/menu/catalog');
+  const [stations] = useLoad<{ id: string; name: string }[]>('/kitchen/stations');
   const [groups, reloadGroups] = useLoad<ModifierGroup[]>('/menu/modifier-groups'); // semua pilihan, termasuk nonaktif
   const act = useAct(async () => { await Promise.all([reloadCat(), reloadGroups()]); });
   const [sub, setSub] = useState<'produk' | 'modifier'>('produk');
@@ -15,14 +16,14 @@ export function Menu() {
       <div className="mb-3 flex gap-2"><h2 className="mr-4 text-xl font-bold">Menu</h2>
         {(['produk', 'modifier'] as const).map((k) => <button key={k} role="tab" aria-selected={sub === k} className={`btn ${sub === k ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setSub(k)}>{k === 'produk' ? 'Produk & kategori' : 'Modifier'}</button>)}</div>
       <p className="mb-3 rounded-lg bg-amber-50 p-2 text-sm text-amber-900">Menu & harga di database adalah data contoh sampai Anda mengisi data resmi. Perubahan harga hanya berlaku untuk order baru; order lama tetap memakai harga saat dipesan.</p>
-      {cat && sub === 'produk' && <Products cat={cat} can={can} act={act} />}
+      {cat && sub === 'produk' && <Products cat={cat} can={can} act={act} stations={stations ?? []} />}
       {cat && sub === 'modifier' && <Modifiers cat={cat} groups={groups ?? []} can={can} act={act} />}
     </div>
   );
 }
 type Act = ReturnType<typeof useAct>;
 
-function Products({ cat, can, act }: { cat: Catalog; can: boolean; act: Act }) {
+function Products({ cat, can, act, stations }: { cat: Catalog; can: boolean; act: Act; stations: { id: string; name: string }[] }) {
   const [np, setNp] = useState({ categoryId: '', name: '', price: '' });
   const [nc, setNc] = useState('');
   const [price, setPrice] = useState<Record<string, string>>({});
@@ -44,6 +45,7 @@ function Products({ cat, can, act }: { cat: Catalog; can: boolean; act: Act }) {
               <div key={p.id} className="flex flex-wrap items-center gap-2 p-3">
                 <span className="mr-auto">{p.name}{p.isSample && <em className="ml-2 text-xs text-amber-700">(contoh)</em>}{!p.isAvailable && <span className="ml-2 text-sm text-red-700">Habis</span>}</span>
                 {can ? <>
+                  {stations.length > 1 && <select aria-label={`Stasiun dapur ${p.name}`} className="inp" value={p.stationId ?? ''} onChange={(e) => e.target.value && void act(() => api.patch(`/menu/products/${p.id}`, { stationId: e.target.value }), 'Stasiun dapur diubah')}>{!p.stationId && <option value="">(belum diatur)</option>}{stations.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>}
                   <input aria-label={`Harga ${p.name}`} className="inp w-28 text-right" inputMode="numeric" value={price[p.id] ?? String(p.price)} onChange={(e) => setPrice({ ...price, [p.id]: e.target.value })} />
                   <button className="btn btn-ghost" disabled={price[p.id] === undefined || num(price[p.id]) === p.price} onClick={async () => { if (await act(() => api.patch(`/menu/products/${p.id}`, { price: num(price[p.id]) }), 'Harga diperbarui')) setPrice(({ [p.id]: _x, ...r }) => r); }}>Simpan harga</button>
                   <button className="btn btn-ghost" onClick={() => act(() => api.patch(`/menu/products/${p.id}`, { isAvailable: !p.isAvailable }), p.isAvailable ? 'Ditandai habis' : 'Tersedia kembali')}>{p.isAvailable ? 'Tandai habis' : 'Tersedia'}</button>

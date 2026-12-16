@@ -56,8 +56,9 @@ async function login(page, user, pass = 'demo123') {
   await kasir.getByRole('button', { name: 'Minuman' }).click();
   await kasir.getByRole('button', { name: /Es Teh/ }).click();
   await kasir.getByRole('button', { name: /Kirim ke dapur/ }).click();
-  await kds.getByText('TAMBAHAN #2').waitFor({ timeout: 8000 });
-  log('KDS menampilkan tiket tambahan (delta)');
+  // Es Teh masuk ke Dapur Minuman (stasiun lain) -> tiket baru; delta per stasiun (batch #2) diuji di test/flow & stations.
+  await kds.getByText('1× Es Teh').waitFor({ timeout: 8000 });
+  log('KDS menerima tiket Es Teh untuk Dapur Minuman (tiket terpisah dari makanan)');
   await kds.screenshot({ path: `${shots}/03-kds.png` });
 
   await kasir.getByRole('button', { name: /^Bayar/ }).click();

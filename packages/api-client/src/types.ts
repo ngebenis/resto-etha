@@ -56,6 +56,8 @@ export interface Product {
   price: number;
   isAvailable: boolean;
   isSample: boolean;
+  /** Stasiun dapur yang membuat produk ini. */
+  stationId?: string | null;
 }
 export interface Catalog {
   categories: Category[];

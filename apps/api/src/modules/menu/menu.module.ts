@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Injectable, Module, Param, ParseUUIDPipe, Patch, Post, Put } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { ArrayMaxSize, IsArray, IsBoolean, IsInt, IsOptional, IsString, IsUUID, MaxLength, Min, MinLength } from 'class-validator';
+import { PoolClient } from 'pg';
 import { AuditService } from '../../common/audit.service';
 import { badRequest, conflict, notFound } from '../../common/errors';
 import { Actor, CurrentActor, RequirePermissions } from '../../common/request-context';
@@ -16,12 +17,15 @@ class CreateProductDto {
   @IsInt() @Min(0) price!: number;
   @IsOptional() @IsString() @MaxLength(500) description?: string;
   @IsOptional() @IsString() @MaxLength(40) sku?: string;
+  /** Stasiun dapur yang membuat produk ini (mis. Dapur Minuman). Kosong = Dapur Utama. */
+  @IsOptional() @IsUUID() stationId?: string;
 }
 class PatchProductDto {
   @IsOptional() @IsString() @MinLength(1) @MaxLength(120) name?: string;
   @IsOptional() @IsInt() @Min(0) price?: number;
   @IsOptional() @IsBoolean() isAvailable?: boolean;
   @IsOptional() @IsBoolean() isActive?: boolean;
+  @IsOptional() @IsUUID() stationId?: string;
 }
 
 class GroupDto {
@@ -54,7 +58,7 @@ export class MenuService {
     const categories = (await this.db.query(
       `SELECT id, name, sort_order AS "sortOrder" FROM product_categories WHERE store_id=$1 AND is_active ORDER BY sort_order, name`, [storeId])).rows;
     const products = (await this.db.query(
-      `SELECT id, category_id AS "categoryId", sku, name, description, price, is_available AS "isAvailable", is_sample AS "isSample"
+      `SELECT id, category_id AS "categoryId", sku, name, description, price, is_available AS "isAvailable", is_sample AS "isSample", station_id AS "stationId"
          FROM products WHERE store_id=$1 AND is_active ORDER BY name`, [storeId])).rows;
     const modifierGroups = await this.listGroups(storeId, true);
     const charges = (await this.db.query(
@@ -157,7 +161,9 @@ export class MenuService {
     return this.db.tx(async (c) => {
       const cat = await c.query('SELECT 1 FROM product_categories WHERE id=$1 AND store_id=$2', [dto.categoryId, a.storeId]);
       if (!cat.rowCount) throw notFound('Kategori');
-      const st = (await c.query<{ id: string }>('SELECT id FROM kitchen_stations WHERE store_id=$1 AND is_active ORDER BY name LIMIT 1', [a.storeId])).rows[0];
+      const stationId = dto.stationId ?? (await c.query<{ id: string }>(`SELECT id FROM kitchen_stations WHERE store_id=$1 AND is_active ORDER BY (name='Dapur Utama') DESC, name LIMIT 1`, [a.storeId])).rows[0]?.id ?? null;
+      if (dto.stationId) await this.requireStation(c, a.storeId, dto.stationId);
+      const st = { id: stationId };
       const p = (await c.query(
         `INSERT INTO products(store_id, category_id, station_id, sku, name, description, price) VALUES ($1,$2,$3,$4,$5,$6,$7)
          RETURNING id, name, price`, [a.storeId, dto.categoryId, st?.id ?? null, dto.sku ?? null, dto.name.trim(), dto.description ?? '', dto.price])).rows[0];
@@ -167,14 +173,21 @@ export class MenuService {
     });
   }
 
+  private async requireStation(c: { query: PoolClient['query'] }, storeId: string, id: string) {
+    const r = await (c as PoolClient).query<{ is_active: boolean }>('SELECT is_active FROM kitchen_stations WHERE id=$1 AND store_id=$2', [id, storeId]);
+    if (!r.rows[0]) throw notFound('Stasiun dapur');
+    if (!r.rows[0].is_active) throw conflict('STATION_INACTIVE', 'Stasiun dapur nonaktif');
+  }
+
   async patchProduct(a: Actor, id: string, dto: PatchProductDto) {
     return this.db.tx(async (c) => {
+      if (dto.stationId) await this.requireStation(c, a.storeId, dto.stationId);
       const old = (await c.query<{ price: number }>('SELECT price FROM products WHERE id=$1 AND store_id=$2 FOR UPDATE', [id, a.storeId])).rows[0];
       if (!old) throw notFound('Produk');
       const p = (await c.query(
         `UPDATE products SET name = COALESCE($3,name), price = COALESCE($4,price), is_available = COALESCE($5,is_available),
-                is_active = COALESCE($6,is_active), updated_at = now() WHERE id=$1 AND store_id=$2 RETURNING id, name, price, is_available AS "isAvailable"`,
-        [id, a.storeId, dto.name ?? null, dto.price ?? null, dto.isAvailable ?? null, dto.isActive ?? null])).rows[0];
+                is_active = COALESCE($6,is_active), station_id = COALESCE($7,station_id), updated_at = now() WHERE id=$1 AND store_id=$2 RETURNING id, name, price, is_available AS "isAvailable", station_id AS "stationId"`,
+        [id, a.storeId, dto.name ?? null, dto.price ?? null, dto.isAvailable ?? null, dto.isActive ?? null, dto.stationId ?? null])).rows[0];
       if (dto.price !== undefined && dto.price !== old.price) {
         await c.query('INSERT INTO product_price_history(product_id, old_price, new_price, changed_by) VALUES ($1,$2,$3,$4)', [id, old.price, dto.price, a.id]);
         await this.audit.log(a, a.storeId, 'menu.product.price_changed', 'product', id, { from: old.price, to: dto.price }, c);

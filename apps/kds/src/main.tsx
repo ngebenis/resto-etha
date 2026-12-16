@@ -36,7 +36,12 @@ function Board() {
   const [tickets, setTickets] = useState<KitchenTicket[]>([]);
   const [now, setNow] = useState(Date.now());
   const canUpdate = can('kitchen.update');
-  const load = useCallback(() => api.get<KitchenTicket[]>('/kitchen/tickets').then(setTickets).catch(() => undefined), []);
+  const [stations, setStations] = useState<{ id: string; name: string }[]>([]);
+  const [stationId, setStationId] = useState<string>(() => localStorage.getItem('resto.kdsStation') ?? '');
+  useEffect(() => { void api.get<{ id: string; name: string }[]>('/kitchen/stations').then(setStations).catch(() => undefined); }, [tick]);
+  const pickStation = (id: string) => { setStationId(id); if (id) localStorage.setItem('resto.kdsStation', id); else localStorage.removeItem('resto.kdsStation'); };
+  const stationName = stations.find((x) => x.id === stationId)?.name ?? (stationId && stations.length ? null : undefined);
+  const load = useCallback(() => api.get<KitchenTicket[]>(`/kitchen/tickets${stationId ? `?stationId=${stationId}` : ''}`).then(setTickets).catch(() => undefined), [stationId]);
   useEffect(() => { void load(); }, [load, tick]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 20000); return () => clearInterval(t); }, []);
   useEffect(() => startRealtime({ baseUrl: apiBase, getToken: () => api.accessToken, events: Object.values(WS_EVENTS), onEvent: bump, onState: setConn, onResync: bump }), [bump, setConn]);
@@ -47,7 +52,12 @@ function Board() {
   return (
     <div className="flex h-full flex-col">
       <header className="flex items-center gap-3 border-b border-slate-700 px-4 py-2">
-        <strong className="text-xl">Dapur Utama</strong>
+        <strong className="text-xl">{stationId ? (stationName ?? 'Stasiun') : 'Semua stasiun'}</strong>
+        {stations.length > 1 && (
+          <div role="tablist" aria-label="Stasiun dapur" className="flex gap-2">
+            {[{ id: '', name: 'Semua' }, ...stations].map((x) => <button key={x.id || 'all'} role="tab" aria-selected={stationId === x.id} onClick={() => pickStation(x.id)} className={`rounded-lg px-3 py-1 text-sm font-semibold ${stationId === x.id ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-200'}`}>{x.name}</button>)}
+          </div>
+        )}
         <span className={`rounded-full px-3 py-1 text-sm ${conn === 'online' ? 'bg-emerald-700' : 'bg-red-700'}`}>{conn === 'online' ? 'Online' : 'Offline — memuat ulang berkala'}</span>
         <span className="ml-auto text-slate-400">{tickets.length} tiket</span>
         <button className="btn btn-ghost !min-h-10 !bg-slate-800 !text-white" onClick={() => logout()}>Keluar</button>

@@ -64,6 +64,9 @@ export async function seed(pool: Pool, cfg: AppConfig, log: (m: string) => void 
     const station = (await c.query<{ id: string }>(
       `INSERT INTO kitchen_stations(store_id, name) VALUES ($1,'Dapur Utama')
        ON CONFLICT (store_id, name) DO UPDATE SET name = EXCLUDED.name RETURNING id`, [store])).rows[0].id;
+    const barStation = (await c.query<{ id: string }>(
+      `INSERT INTO kitchen_stations(store_id, name) VALUES ($1,'Dapur Minuman')
+       ON CONFLICT (store_id, name) DO UPDATE SET name = EXCLUDED.name RETURNING id`, [store])).rows[0].id;
 
     // Pajak/service: dibuat NONAKTIF dengan 0% sampai owner menetapkan kebijakan resmi.
     await c.query(`INSERT INTO charge_rules(store_id, code, name, kind, rate_bps, basis, is_active)
@@ -81,7 +84,7 @@ export async function seed(pool: Pool, cfg: AppConfig, log: (m: string) => void 
       await upsertUser(c, store, roleIds.MANAGER, 'manager', 'Manager (demo)', 'demo123');
       await upsertUser(c, store, roleIds.CASHIER, 'kasir', 'Kasir (demo)', 'demo123');
       await upsertUser(c, store, roleIds.KITCHEN, 'dapur', 'Dapur (demo)', 'demo123');
-      await seedSampleMenu(c, store, station);
+      await seedSampleMenu(c, store, station, barStation);
       for (const n of ['BBM', 'Keperluan kecil', 'Live music', 'Pengamen', 'Operasional lainnya']) {
         await c.query('INSERT INTO expense_categories(store_id, name, is_sample) VALUES ($1,$2,true) ON CONFLICT (store_id, name) DO NOTHING', [store, n]);
       }
@@ -115,7 +118,7 @@ const SAMPLE_MENU: Record<string, Array<[string, number]>> = {
   Minuman: [['Es Teh', 5000], ['Es Tawar', 2000], ['Aqua Dingin', 6000], ['Le Minerale', 6000]],
 };
 
-async function seedSampleMenu(c: { query: Pool['query'] }, store: string, station: string) {
+async function seedSampleMenu(c: { query: Pool['query'] }, store: string, station: string, barStation: string) {
   let order = 0;
   for (const [cat, items] of Object.entries(SAMPLE_MENU)) {
     const catId = (await c.query(
@@ -125,7 +128,7 @@ async function seedSampleMenu(c: { query: Pool['query'] }, store: string, statio
       await c.query(
         `INSERT INTO products(store_id, category_id, station_id, name, description, price, is_sample)
          VALUES ($1,$2,$3,$4,'[CONTOH/DEMO] Harga placeholder, bukan harga resmi',$5,true) ON CONFLICT (store_id, name) DO NOTHING`,
-        [store, catId, station, name, price]);
+        [store, catId, cat === 'Minuman' ? barStation : station, name, price]);
     }
   }
   // Riwayat harga awal (dipakai untuk memvalidasi harga yang dilihat perangkat offline).

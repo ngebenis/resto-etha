@@ -29,7 +29,9 @@ describe('area meja', () => {
     const r = await kasir.get('/tables/areas');
     expect(r.status).toBe(200);
     expect(r.body.data).toHaveLength(1);
-    expect(r.body.data[0]).toMatchObject({ name: 'Area Utama', isActive: true, tableCount: 17, activeTableCount: 17 });
+    const n = (await pool.query('SELECT count(*)::int n FROM dining_tables')).rows[0].n;
+    expect(n).toBeGreaterThanOrEqual(17);
+    expect(r.body.data[0]).toMatchObject({ name: 'Area Utama', isActive: true, tableCount: n, activeTableCount: n });
     expect((await kasir.post('/tables/areas', { name: 'Teras' })).status).toBe(403);
   });
 

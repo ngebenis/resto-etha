@@ -39,3 +39,10 @@ Di tab **Meja** (bagian "Area"; izin `table.manage`, melihat butuh `table.view`)
 - Setiap perubahan tercatat di audit log (`area.created|updated|activated|deactivated`), menaikkan revisi layout, dan menyiarkan `table.layout.updated`.
 - **Denah POS per area:** bila ada lebih dari satu area aktif, denah POS menampilkan tab per area (dengan jumlah meja terisi) dan satu kanvas per area; dengan satu area tampilannya tidak berubah. Posisi meja tetap per meja, jadi mode edit layout mengatur meja pada tab yang sedang dibuka. Meja di area nonaktif tidak ditampilkan. Berfungsi juga offline (area ikut cache denah).
 - **Belum ada:** pengurutan area lewat UI (API `sortOrder` sudah ada).
+
+### Stasiun dapur (Dapur Utama / Dapur Minuman)
+- Setiap produk punya **stasiun dapur** (pilihan di tab Menu, tampil bila ada lebih dari satu stasiun). Produk baru default **Dapur Utama**. Seed contoh: kategori Minuman → Dapur Minuman, Makanan → Dapur Utama.
+- Satu order campuran menghasilkan **satu tiket per stasiun**. Tiket tambahan (`TAMBAHAN #n`) dihitung **per stasiun**: item pertama yang masuk ke stasiun lain adalah tiket pertama stasiun itu.
+- **KDS:** tab "Semua / Dapur Utama / Dapur Minuman" di header; pilihan disimpan di perangkat (`localStorage`), jadi tablet bar cukup memilih sekali. Tablet bar sebaiknya login dengan user dapur yang sama dan memilih tab Dapur Minuman.
+- **Printer dapur:** atur printer dapur per stasiun (tab Printer) agar tiket minuman keluar di bar.
+- Pada database yang sudah berjalan, stasiun "Dapur Minuman" dibuat saat seed dijalankan; produk lama tetap di stasiunnya sampai Anda ubah di tab Menu. Menambah/mengganti nama stasiun lain belum ada UI-nya.
