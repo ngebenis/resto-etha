@@ -6,7 +6,7 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "build:shared": "npm run build -w @resto/shared",
-    "build": "npm run build:shared && npm run build -w @resto/api && npm run build -w @resto/pos && npm run build -w @resto/kds",
+    "build": "npm run build:shared && npm run build -w @resto/api && npm run build -w @resto/pos && npm run build -w @resto/kds && npm run build -w @resto/admin",
     "typecheck": "npm run build:shared && npm run typecheck -ws --if-present",
     "lint": "eslint .",
     "test": "npm run build:shared && npm test -w @resto/shared && npm test -w @resto/pos && npm test -w @resto/api",
@@ -15,7 +15,8 @@
     "db:reset": "npm run db:reset -w @resto/api",
     "dev:api": "npm run dev -w @resto/api",
     "dev:pos": "npm run dev -w @resto/pos",
-    "dev:kds": "npm run dev -w @resto/kds"
+    "dev:kds": "npm run dev -w @resto/kds",
+    "dev:admin": "npm run dev -w @resto/admin"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",

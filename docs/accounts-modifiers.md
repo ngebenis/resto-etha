@@ -19,4 +19,4 @@ Aturan keamanan:
 ## Master modifier (`menu.view` / `menu.manage`)
 `GET/POST /menu/modifier-groups`, `PATCH /menu/modifier-groups/:id` (min/max pilihan), `POST /menu/modifier-groups/:id/modifiers`, `PATCH /menu/modifiers/:id` (nama, tambahan harga >= 0, aktif), `PUT /menu/products/:id/modifier-groups` (ganti seluruh grup produk). `GET /menu/catalog` kini memuat `modifierGroups` (modifier aktif + `productIds`).
 Modifier di-**snapshot** ke item order (nama & tambahan harga); mengubah harga atau menonaktifkan modifier tidak mengubah order lama. Tidak ada penghapusan grup/modifier (nonaktifkan).
-Belum: pemilih modifier di POS (online & offline) dan UI kelola modifier.
+UI kelola modifier ada di dashboard admin (`docs/admin.md`). Belum: pemilih modifier di POS (online & offline).

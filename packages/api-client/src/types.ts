@@ -61,6 +61,15 @@ export interface Catalog {
   categories: Category[];
   products: Product[];
   charges: import('@resto/shared').ChargeRule[];
+  modifierGroups?: ModifierGroup[];
+}
+export interface ModifierGroup {
+  id: string;
+  name: string;
+  minSelect: number;
+  maxSelect: number;
+  modifiers: { id: string; name: string; priceDelta: number; isActive: boolean }[];
+  productIds: string[];
 }
 export interface OrderItem {
   id: string;

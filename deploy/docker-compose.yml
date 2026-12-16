@@ -43,6 +43,10 @@ services:
     build: { context: .., dockerfile: deploy/Dockerfile.web, args: { APP: kds } }
     restart: unless-stopped
     ports: ["8081:80"]
+  admin:
+    build: { context: .., dockerfile: deploy/Dockerfile.web, args: { APP: admin } }
+    restart: unless-stopped
+    ports: ["8082:80"]   # batasi ke jaringan admin/LAN; jangan diekspos ke internet
   backup:
     image: postgres:16-alpine
     restart: unless-stopped

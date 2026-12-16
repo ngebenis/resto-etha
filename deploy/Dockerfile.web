@@ -1,4 +1,4 @@
-# Build satu aplikasi web (pos | kds): docker build --build-arg APP=pos -f deploy/Dockerfile.web .
+# Build satu aplikasi web (pos | kds | admin): docker build --build-arg APP=pos -f deploy/Dockerfile.web .
 FROM node:22-slim AS build
 ARG APP=pos
 ARG VITE_API_URL=

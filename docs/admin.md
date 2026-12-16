@@ -1,0 +1,16 @@
+# Dashboard admin (`apps/admin`)
+
+React + Vite + TypeScript + Tailwind, memakai API yang sama (`@resto/api-client`). Jalankan `npm run dev:admin` (http://localhost:5175) atau service `admin` di Docker Compose (port 8082, batasi ke LAN/jaringan admin). Login memakai akun biasa; perangkat tercatat sebagai jenis `ADMIN` dan bisa dicabut dari tab Perangkat.
+
+Tab yang tampil mengikuti izin akun (disaring di UI, tetapi **backend tetap memeriksa tiap permintaan**):
+| Tab | Izin | Fungsi |
+|---|---|---|
+| Pengguna | `user.manage` | Buat pengguna, ubah nama/role, reset password, aktif/nonaktif |
+| Role & izin | `role.manage` | Daftar role, buat role kustom, atur izin per role (berlaku segera) |
+| Perangkat | `device.manage` | Lihat perangkat, cabut/pulihkan |
+| Menu & modifier | `menu.view` (ubah: `menu.manage`) | Kategori, produk, harga, tandai habis/sembunyikan; grup modifier, pilihan, tautan ke produk |
+
+Aturan yang ditegakkan server: tidak ada eskalasi hak (hanya bisa memberi/mencabut izin yang Anda miliki), selalu tersisa admin, password tidak masuk audit, semua aksi tercatat.
+Role tanpa satu pun izin modul (mis. Kitchen) hanya melihat pesan “tidak punya izin”; Kasir hanya melihat Menu (baca saja).
+
+Belum ada: laporan/dashboard angka (masih di modal POS), mengelola meja/denah dan printer dari admin, riwayat audit log di UI, menghapus (hanya nonaktifkan/sembunyikan).

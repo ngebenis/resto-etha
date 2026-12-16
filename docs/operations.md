@@ -9,7 +9,7 @@ docker compose run --rm api node dist/db/cli.js seed   # sekali; membuat user ow
 > Compose **belum diuji** di lingkungan pengembangan. Uji pada server sebenarnya sebelum dipakai. Jalur non-Docker
 > (`node dist/db/cli.js up && node dist/main.js` dengan `NODE_ENV=production`) sudah diuji.
 
-- PostgreSQL tidak dipublikasikan ke host. API 3000, POS 8080, KDS 8081 — batasi di firewall ke LAN.
+- PostgreSQL tidak dipublikasikan ke host. API 3000, POS 8080, KDS 8081, Admin 8082 — batasi di firewall ke LAN.
 - Production menolak start bila `JWT_*_SECRET` default atau `CORS_ORIGINS=*`.
 - Seed production tidak membuat user/menu demo. Set `SEED_OWNER_PASSWORD`, login, lalu **ganti password**.
 - HTTPS di LAN belum dikonfigurasi (pasang reverse proxy + sertifikat internal bila dibutuhkan; risiko HTTP: kredensial terlihat di LAN).

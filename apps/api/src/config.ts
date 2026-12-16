@@ -48,7 +48,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     jwtRefreshSecret: env.JWT_REFRESH_SECRET ?? DEV_SECRET + '-refresh',
     accessTtlSec: Number(env.ACCESS_TTL_SEC ?? 12 * 3600),
     refreshTtlSec: Number(env.REFRESH_TTL_SEC ?? 14 * 24 * 3600),
-    corsOrigins: (env.CORS_ORIGINS ?? 'http://localhost:5173,http://localhost:5174').split(',').map((s) => s.trim()).filter(Boolean),
+    corsOrigins: (env.CORS_ORIGINS ?? 'http://localhost:5173,http://localhost:5174,http://localhost:5175').split(',').map((s) => s.trim()).filter(Boolean),
     timezone: env.APP_TIMEZONE ?? 'Asia/Jakarta',
     seedDemo: (env.SEED_DEMO ?? (nodeEnv === 'production' ? 'false' : 'true')) === 'true',
     seedOwnerPassword: env.SEED_OWNER_PASSWORD,

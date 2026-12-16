@@ -22,6 +22,7 @@ npm run db:reset                # drop schema → migrasi → seed (HANYA develo
 npm run dev:api                 # http://localhost:3000/api/v1  · Swagger: /api/docs
 npm run dev:pos                 # http://localhost:5173
 npm run dev:kds                 # http://localhost:5174
+npm run dev:admin               # http://localhost:5175 (dashboard admin: pengguna, role, perangkat, menu & modifier)
 ```
 
 Akun seed demo (hanya saat `SEED_DEMO=true`, default di non-production): `owner/owner123`,
