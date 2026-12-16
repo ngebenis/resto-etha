@@ -143,3 +143,16 @@ describe('laporan arus kas dan rekening', () => {
     expect((await kasir.get('/reports/bank/pdf')).status).toBe(403);
   });
 });
+
+describe('kategori pengeluaran cash', () => {
+  it('kategori dari owner tersedia (bukan contoh) dan bisa dipakai dari laci; gaji karyawan lewat modul gaji', async () => {
+    const cats = (await mgr.get('/expenses/categories')).body.data as { id: string; name: string; isSample: boolean }[];
+    for (const n of ['Biaya charity/sumbangan', 'Pengamen & peminta-minta', 'Iuran keamanan (preman)', 'Gaji musik', 'Gaji tukang parkir', 'Gaji satpam']) {
+      expect(cats.find((c) => c.name === n)).toMatchObject({ isSample: false });
+    }
+    expect(cats.some((c) => c.name === 'Gaji karyawan')).toBe(false);
+    await shift(300_000);
+    const parkir = cats.find((c) => c.name === 'Gaji tukang parkir')!;
+    expect((await kasir.post('/expenses', { id: randomUUID(), categoryId: parkir.id, description: 'Gaji parkir malam', amount: 100_000, source: 'CASH_DRAWER' })).status).toBe(200);
+  });
+});

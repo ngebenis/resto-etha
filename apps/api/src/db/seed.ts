@@ -21,6 +21,11 @@ const ROLE_DEFS: Record<string, { name: string; perms: Permission[] }> = {
   HR_ADMIN: { name: 'HR/Admin', perms: ['user.manage', 'hr.view', 'hr.manage'] },
 };
 
+export const CASH_EXPENSE_CATEGORIES = [
+  'Biaya charity/sumbangan', 'Pengamen & peminta-minta', 'Iuran keamanan (preman)',
+  'Belanja kebutuhan cash (es batu, arang, dll)', 'Gaji musik', 'Gaji tukang parkir', 'Gaji satpam',
+];
+
 export const STORE_CODE = 'resto-etha';
 
 export async function seed(pool: Pool, cfg: AppConfig, log: (m: string) => void = () => undefined) {
@@ -72,6 +77,12 @@ export async function seed(pool: Pool, cfg: AppConfig, log: (m: string) => void 
     await c.query(`INSERT INTO charge_rules(store_id, code, name, kind, rate_bps, basis, is_active)
       VALUES ($1,'SERVICE','Service Charge','SERVICE',0,'SUBTOTAL',false),
              ($1,'PB1','Pajak Restoran','TAX',0,'SUBTOTAL_PLUS_SERVICE',false) ON CONFLICT (store_id, code) DO NOTHING`, [store]);
+
+    // Kategori pengeluaran uang cash yang disebut owner (bukan contoh; owner dapat mengubah/menonaktifkan lewat API).
+    // "Gaji karyawan" dan "Bonus" sengaja tidak ada: dibayar lewat modul Gaji (payroll) agar tidak tercatat ganda.
+    for (const n of CASH_EXPENSE_CATEGORIES) {
+      await c.query('INSERT INTO expense_categories(store_id, name, is_sample) VALUES ($1,$2,false) ON CONFLICT (store_id, name) DO NOTHING', [store, n]);
+    }
 
     const ownerPw = cfg.seedOwnerPassword ?? (cfg.nodeEnv === 'production' ? undefined : 'owner123');
     if (ownerPw) {

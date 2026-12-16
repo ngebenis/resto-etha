@@ -5,6 +5,7 @@ Laporan dibaca langsung dari tabel transaksi sumber (tidak ada tabel agregat), s
 
 ## Pengeluaran
 
+- **Kategori uang cash dari owner** (di-seed, bukan contoh): Biaya charity/sumbangan, Pengamen & peminta-minta, Iuran keamanan (preman), Belanja kebutuhan cash (es batu, arang, dll), Gaji musik, Gaji tukang parkir, Gaji satpam. Dibuat saat seed dijalankan (aman diulang). **Gaji karyawan dan Bonus** dicatat lewat modul Gaji (`docs/payroll.md`), bukan kategori pengeluaran, supaya tidak tercatat dua kali. **Belum ada:** biaya tanpa uang keluar (makan malam karyawan, makanan free charge, bahan terbuang) — menunggu keputusan cara pencatatannya.
 - Kategori dapat dikelola (permission `expense.approve`). Lima kategori awal adalah **contoh** (`is_sample`): BBM, Keperluan kecil, Live music, Pengamen, Operasional lainnya.
 - Sumber dana:
   - `CASH_DRAWER` — diambil dari laci. Wajib ada shift terbuka milik pencatat, tanggal selalu hari ini, dan **mengurangi kas yang seharusnya ada** saat tutup shift.
