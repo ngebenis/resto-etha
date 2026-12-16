@@ -19,7 +19,7 @@ Belum ada: laporan/dashboard angka (masih di modal POS), mengelola meja/denah da
 Tab **Laporan** (izin `report.view`; tab Gaji butuh `hr.view`) memakai endpoint `/reports/*` yang sama dengan aplikasi POS, jadi angkanya identik: ringkasan, penjualan, produk/kategori, pembayaran (dengan rekonsiliasi), kasir, batal & refund, pengeluaran, gaji, shift, pembelian, dan stok. Penjualan dihitung menurut tanggal order dibayar; angka ini bukan laba. Uji: `scripts/e2e-admin-reports.cjs`.
 
 ## Meja & printer
-- **Meja** (izin `table.view` untuk melihat, `table.manage` untuk mengubah): tambah meja (nomor, nama, kapasitas, bentuk; masuk ke area pertama), ubah nama/kapasitas, nonaktifkan/aktifkan. Meja dengan order aktif ditolak server saat dinonaktifkan. Posisi dan ukuran di denah tetap diatur lewat mode edit di POS (butuh `table.layout.edit` dan kontrol revisi).
+- **Meja** (izin `table.view` untuk melihat, `table.manage` untuk mengubah): tambah meja (nomor, nama, kapasitas, bentuk; masuk ke area aktif pertama), ubah nama/kapasitas/**area**, nonaktifkan/aktifkan. Meja dengan order aktif ditolak server saat dinonaktifkan. Posisi dan ukuran di denah tetap diatur lewat mode edit di POS (butuh `table.layout.edit` dan kontrol revisi).
 - **Printer** (izin `printer.manage`): tambah, ubah nama/IP/port/lebar kertas, nonaktifkan, cetak tes, lihat pekerjaan cetak terakhir dan coba ulang yang gagal. IP harus IPv4 (validasi di server). Belum diuji dengan printer fisik.
 - Uji: `scripts/e2e-admin-devices.cjs`.
 
@@ -30,3 +30,11 @@ Tab **Resep** (lihat `docs/recipes.md`): isi bahan per menu, konfirmasi (izin `i
 Tab **Audit log** (izin `audit.view`: Owner dan Manager): daftar aksi penting dengan waktu (WIB), pelaku, perangkat, aksi, dan entitas; tombol **Detail** menampilkan metadata JSON dan ID request. Filter: rentang tanggal (default 7 hari), jenis aksi (per kelompok atau aksi tertentu), pelaku, cari teks (aksi, ID entitas, isi metadata), dan ID entitas; hasil dimuat 50 per halaman dengan kursor ("Muat lebih banyak").
 API: `GET /audit-logs`, `GET /audit-logs/actions`, `GET /audit-logs/actors` — hanya baca, tidak ada endpoint ubah/hapus. Uji: `apps/api/test/audit.spec.ts`, `scripts/e2e-audit.cjs`.
 Catatan: label bahasa Indonesia baru ada untuk aksi yang umum; aksi lain tampil dengan kode aslinya.
+
+### Area meja
+Di tab **Meja** (bagian "Area"; izin `table.manage`, melihat butuh `table.view`). API: `GET/POST /tables/areas`, `PATCH /tables/areas/:id`, `POST /tables/areas/:id/deactivate|activate`.
+- Buat area dan ubah nama (nama unik per toko, tanpa beda huruf besar/kecil). Memindahkan meja ke area lain lewat tombol **Ubah** pada baris meja.
+- **Area tidak dihapus** (meja dan riwayat merujuknya); hanya dinonaktifkan. Server menolak (409) jika area masih punya meja yang belum nonaktif (`AREA_HAS_ACTIVE_TABLES`) atau jika itu area aktif terakhir (`LAST_AREA`).
+- Meja tidak bisa dibuat/dipindah ke area nonaktif, dan meja di area nonaktif tidak bisa diaktifkan sebelum areanya diaktifkan (`AREA_INACTIVE`).
+- Setiap perubahan tercatat di audit log (`area.created|updated|activated|deactivated`), menaikkan revisi layout, dan menyiarkan `table.layout.updated`.
+- **Belum ada:** tampilan denah POS per-area (denah masih satu kanvas untuk semua meja), pengurutan area lewat UI (API `sortOrder` sudah ada).
