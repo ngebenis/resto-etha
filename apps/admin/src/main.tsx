@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { api, errMsg } from './lib/api';
 import { useApp } from './lib/store';
 import { Toast } from './lib/ui';
+import { Audit } from './pages/Audit';
 import { Devices } from './pages/Devices';
 import { Menu } from './pages/Menu';
 import { Printers } from './pages/Printers';
@@ -35,6 +36,7 @@ const TABS = [
   ['recipes', 'Resep', 'inventory.view', Recipes],
   ['tables', 'Meja', 'table.view', Tables],
   ['printers', 'Printer', 'printer.manage', Printers],
+  ['audit', 'Audit log', 'audit.view', Audit],
   ['reports', 'Laporan', 'report.view', Reports],
 ] as const;
 

@@ -1,5 +1,6 @@
-import { Body, Controller, Get, HttpCode, Injectable, Module, Param, ParseUUIDPipe, Patch, Post, Put } from '@nestjs/common';
-import { ArrayMaxSize, IsArray, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { Body, Controller, Get, Query, HttpCode, Injectable, Module, Param, ParseUUIDPipe, Patch, Post, Put } from '@nestjs/common';
+import { ArrayMaxSize, IsArray, IsIn, IsInt, IsISO8601, Max, Min, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { Type } from 'class-transformer';
 import { PERMISSIONS } from '@resto/shared';
 import { PoolClient } from 'pg';
 import bcrypt from 'bcryptjs';
@@ -262,5 +263,56 @@ export class AdminController {
   restore(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) { return this.svc.setDeviceActive(a, id, true); }
 }
 
-@Module({ controllers: [AdminController], providers: [AdminService] })
+class AuditQuery {
+  @IsOptional() @IsISO8601({ strict: true }) from?: string;
+  @IsOptional() @IsISO8601({ strict: true }) to?: string;
+  @IsOptional() @IsString() @MaxLength(80) action?: string;   // awalan, mis. "order." atau nama lengkap
+  @IsOptional() @IsString() @MaxLength(60) entityType?: string;
+  @IsOptional() @IsString() @MaxLength(80) entityId?: string;
+  @IsOptional() @IsString() @MaxLength(36) actorId?: string;
+  @IsOptional() @IsString() @MaxLength(100) q?: string;        // cari di aksi / id entitas / metadata (teks)
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) before?: number;   // kursor: id log terakhir di halaman sebelumnya
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
+}
+
+/** Log audit hanya-baca. Tidak ada endpoint ubah/hapus. */
+@Controller('audit-logs')
+export class AuditLogController {
+  constructor(private readonly db: DbService) {}
+
+  @Get() @RequirePermissions('audit.view')
+  async list(@CurrentActor() a: Actor, @Query() q: AuditQuery) {
+    const limit = q.limit ?? 50;
+    const esc = (v: string) => v.replace(/[\\%_]/g, (m) => `\\${m}`);
+    const rows = (await this.db.query(
+      `SELECT l.id, l.created_at AS "createdAt", l.action, l.entity_type AS "entityType", l.entity_id AS "entityId", l.metadata, l.request_id AS "requestId",
+              l.actor_user_id AS "actorId", u.full_name AS "actorName", u.username AS "actorUsername", d.name AS "deviceName"
+         FROM audit_logs l LEFT JOIN users u ON u.id=l.actor_user_id LEFT JOIN devices d ON d.id=l.device_id
+        WHERE l.store_id=$1
+          AND ($2::timestamptz IS NULL OR l.created_at >= $2) AND ($3::timestamptz IS NULL OR l.created_at <= $3)
+          AND ($4::text IS NULL OR l.action = $4 OR l.action LIKE $4 || '.%' ESCAPE '\\' OR l.action LIKE $5 ESCAPE '\\')
+          AND ($6::text IS NULL OR l.entity_type = $6) AND ($7::text IS NULL OR l.entity_id = $7)
+          AND ($8::text IS NULL OR l.actor_user_id::text = $8)
+          AND ($9::text IS NULL OR l.action ILIKE $9 ESCAPE '\\' OR l.entity_id ILIKE $9 ESCAPE '\\' OR l.metadata::text ILIKE $9 ESCAPE '\\')
+          AND ($10::bigint IS NULL OR l.id < $10)
+        ORDER BY l.id DESC LIMIT $11`,
+      [a.storeId, q.from ?? null, q.to ?? null, q.action ? esc(q.action) : null, q.action ? `${esc(q.action)}%` : null, q.entityType ?? null, q.entityId ?? null,
+        q.actorId ?? null, q.q ? `%${esc(q.q)}%` : null, q.before ?? null, limit + 1])).rows as { id: number }[];
+    const hasMore = rows.length > limit;
+    const page = hasMore ? rows.slice(0, limit) : rows;
+    return { rows: page, nextBefore: hasMore ? page[page.length - 1].id : null };
+  }
+
+  @Get('actions') @RequirePermissions('audit.view')
+  async actions(@CurrentActor() a: Actor) {
+    return (await this.db.query<{ action: string }>('SELECT DISTINCT action FROM audit_logs WHERE store_id=$1 ORDER BY action', [a.storeId])).rows.map((r) => r.action);
+  }
+
+  @Get('actors') @RequirePermissions('audit.view')
+  async actors(@CurrentActor() a: Actor) {
+    return (await this.db.query(`SELECT DISTINCT u.id, u.full_name AS "fullName", u.username FROM audit_logs l JOIN users u ON u.id=l.actor_user_id WHERE l.store_id=$1 ORDER BY u.full_name`, [a.storeId])).rows;
+  }
+}
+
+@Module({ controllers: [AdminController, AuditLogController], providers: [AdminService] })
 export class AdminModule {}
