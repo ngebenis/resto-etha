@@ -37,4 +37,5 @@ Di tab **Meja** (bagian "Area"; izin `table.manage`, melihat butuh `table.view`)
 - **Area tidak dihapus** (meja dan riwayat merujuknya); hanya dinonaktifkan. Server menolak (409) jika area masih punya meja yang belum nonaktif (`AREA_HAS_ACTIVE_TABLES`) atau jika itu area aktif terakhir (`LAST_AREA`).
 - Meja tidak bisa dibuat/dipindah ke area nonaktif, dan meja di area nonaktif tidak bisa diaktifkan sebelum areanya diaktifkan (`AREA_INACTIVE`).
 - Setiap perubahan tercatat di audit log (`area.created|updated|activated|deactivated`), menaikkan revisi layout, dan menyiarkan `table.layout.updated`.
-- **Belum ada:** tampilan denah POS per-area (denah masih satu kanvas untuk semua meja), pengurutan area lewat UI (API `sortOrder` sudah ada).
+- **Denah POS per area:** bila ada lebih dari satu area aktif, denah POS menampilkan tab per area (dengan jumlah meja terisi) dan satu kanvas per area; dengan satu area tampilannya tidak berubah. Posisi meja tetap per meja, jadi mode edit layout mengatur meja pada tab yang sedang dibuka. Meja di area nonaktif tidak ditampilkan. Berfungsi juga offline (area ikut cache denah).
+- **Belum ada:** pengurutan area lewat UI (API `sortOrder` sudah ada).

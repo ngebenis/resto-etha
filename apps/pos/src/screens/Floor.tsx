@@ -49,7 +49,12 @@ export function Floor({ onOpenTable }: { onOpenTable: (t: DiningTable) => void }
   }, []);
   useEffect(() => { void load(); }, [load, tick, offline]);
 
-  const tables = layout?.tables ?? [];
+  const areas = layout?.areas ?? [];
+  const [areaId, setAreaId] = useState<string | null>(null);
+  const activeArea = areas.find((a) => a.id === areaId) ?? areas[0] ?? null;
+  const allTables = layout?.tables ?? [];
+  // Satu kanvas per area; meja di area nonaktif disembunyikan (server memastikan semuanya nonaktif).
+  const tables = areas.length > 1 && activeArea ? allTables.filter((t) => t.areaId === activeArea.id) : allTables.filter((t) => areas.some((a) => a.id === t.areaId) || areas.length === 0);
   const view = (t: DiningTable) => (editing && draft[t.id] ? { ...t, ...draft[t.id] } : t);
 
   const dirty = useMemo(() => editing && layout != null && layout.tables.some((t) => {
@@ -147,8 +152,23 @@ export function Floor({ onOpenTable }: { onOpenTable: (t: DiningTable) => void }
         </div>
       )}
 
+      {areas.length > 1 && (
+        <div role="tablist" aria-label="Area meja" className="flex flex-wrap gap-2">
+          {areas.map((a) => {
+            const busy = allTables.filter((t) => t.areaId === a.id && (t.status === 'OCCUPIED' || t.status === 'WAITING_PAYMENT')).length;
+            const on = activeArea?.id === a.id;
+            return (
+              <button key={a.id} role="tab" aria-selected={on} className={`btn ${on ? 'btn-primary' : 'btn-ghost'}`} onClick={() => { setAreaId(a.id); setSelected(null); }}>
+                {a.name}{busy > 0 && <span className="ml-2 rounded-full bg-amber-100 px-2 text-sm font-semibold text-amber-900" aria-label={`${busy} meja terisi`}>{busy}</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div ref={wrapRef} className="card relative min-h-0 flex-1 overflow-auto">
         {!layout && !loadErr && <p className="p-6 text-slate-500">Memuat denah…</p>}
+        {layout && tables.length === 0 && <p className="p-6 text-slate-500">Belum ada meja di area ini.</p>}
         <div style={{ width: canvasW * scale, height: canvasH * scale, position: 'relative', backgroundImage: editing ? 'radial-gradient(#cbd5e1 1px, transparent 1px)' : undefined, backgroundSize: editing ? `${SNAP * 2 * scale}px ${SNAP * 2 * scale}px` : undefined }}>
           {vt.map((t) => {
             const st = STATUS[t.status];
