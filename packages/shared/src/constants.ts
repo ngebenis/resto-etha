@@ -53,6 +53,9 @@ export const PERMISSIONS = [
   'hr.view',
   'hr.manage',
   'payroll.pay',
+  'cash.movement',
+  'bank.view',
+  'bank.manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 

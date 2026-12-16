@@ -10,7 +10,7 @@ const ROLE_DEFS: Record<string, { name: string; perms: Permission[] }> = {
   SUPERVISOR: {
     name: 'Supervisor',
     perms: ['table.view', 'menu.view', 'order.create', 'order.update', 'order.cancel_item', 'order.discount', 'order.move_table', 'order.split_merge', 'order.refund',
-      'kitchen.view', 'payment.cash', 'payment.qris.verify', 'cash_session.manage', 'report.view', 'print.reprint', 'inventory.view', 'inventory.waste', 'inventory.approve', 'expense.create', 'expense.approve'],
+      'kitchen.view', 'payment.cash', 'payment.qris.verify', 'cash_session.manage', 'report.view', 'print.reprint', 'inventory.view', 'inventory.waste', 'inventory.approve', 'expense.create', 'expense.approve', 'cash.movement', 'bank.view'],
   },
   CASHIER: {
     name: 'Cashier',

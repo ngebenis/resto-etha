@@ -1,0 +1,284 @@
+import { Body, Controller, Get, HttpCode, Injectable, Module, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { PoolClient } from 'pg';
+import { AuditService } from '../../common/audit.service';
+import { assertDrawerCash } from '../../common/cash';
+import { isValidDate } from '../../common/dates';
+import { badRequest, conflict, notFound } from '../../common/errors';
+import { Actor, CurrentActor, RequirePermissions } from '../../common/request-context';
+import { DbService } from '../../db/db.service';
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const IN_KINDS = ['QRIS_SETTLEMENT', 'TRANSFER_IN', 'OTHER_IN'] as const;
+const OUT_KINDS = ['BANK_FEE', 'TRANSFER_OUT', 'OTHER_OUT'] as const; // ATM_WITHDRAWAL hanya lewat cash-in laci
+const ENTRY_KINDS = [...IN_KINDS, ...OUT_KINDS];
+const MOVEMENT_KINDS = ['ATM_WITHDRAWAL', 'OWNER_CAPITAL', 'OTHER_IN'] as const;
+
+class AccountDto {
+  @IsString() @MinLength(2) @MaxLength(60) name!: string;
+  @IsOptional() @IsString() @MaxLength(60) bankName?: string;
+  @IsOptional() @Matches(/^\d{1,4}$/) accountHint?: string;
+  /** Rupiah; boleh negatif bila rekening overdraft. */
+  @Type(() => Number) @IsInt() @Min(-1_000_000_000_000) @Max(1_000_000_000_000) openingBalance!: number;
+  @Matches(DATE) openingDate!: string;
+}
+class PatchAccountDto {
+  @IsOptional() @IsString() @MinLength(2) @MaxLength(60) name?: string;
+  @IsOptional() @IsString() @MaxLength(60) bankName?: string;
+  @IsOptional() @Matches(/^\d{1,4}$/) accountHint?: string;
+  @IsOptional() @IsBoolean() isActive?: boolean;
+}
+class EntryDto {
+  @IsUUID() id!: string;
+  @IsUUID() bankAccountId!: string;
+  @Matches(DATE) date!: string;
+  @IsIn(ENTRY_KINDS) kind!: (typeof ENTRY_KINDS)[number];
+  @Type(() => Number) @IsInt() @Min(1) @Max(1_000_000_000_000) amount!: number;
+  @IsString() @MinLength(3) @MaxLength(200) description!: string;
+  @IsOptional() @IsString() @MaxLength(100) reference?: string;
+}
+class ReasonDto { @IsString() @MinLength(3) @MaxLength(200) reason!: string; }
+class ReconcileDto {
+  @Matches(DATE) statementDate!: string;
+  @Type(() => Number) @IsInt() @Min(-1_000_000_000_000) @Max(1_000_000_000_000) statementBalance!: number;
+  @IsOptional() @IsString() @MinLength(3) @MaxLength(300) note?: string;
+}
+class MovementDto {
+  @IsUUID() id!: string;
+  @IsUUID() cashSessionId!: string;
+  @IsIn(MOVEMENT_KINDS) kind!: (typeof MOVEMENT_KINDS)[number];
+  @Type(() => Number) @IsInt() @Min(1) @Max(1_000_000_000_000) amount!: number;
+  @IsString() @MinLength(3) @MaxLength(200) description!: string;
+  @IsOptional() @IsString() @MaxLength(100) reference?: string;
+  /** Wajib untuk ATM_WITHDRAWAL: rekening yang dikurangi. */
+  @IsOptional() @IsUUID() bankAccountId?: string;
+}
+class ListEntriesQuery {
+  @IsOptional() @IsUUID() accountId?: string;
+  @IsOptional() @Matches(DATE) from?: string;
+  @IsOptional() @Matches(DATE) to?: string;
+}
+
+const ACCOUNT_SQL = `
+  SELECT a.id, a.name, a.bank_name AS "bankName", a.account_hint AS "accountHint", a.opening_balance AS "openingBalance", a.opening_date::text AS "openingDate", a.is_active AS "isActive",
+         a.opening_balance + COALESCE((SELECT SUM(CASE e.direction WHEN 'IN' THEN e.amount ELSE -e.amount END) FROM bank_entries e WHERE e.bank_account_id=a.id AND e.status='POSTED'),0) AS "bookBalance",
+         (SELECT row_to_json(r) FROM (SELECT statement_date::text AS "statementDate", statement_balance AS "statementBalance", book_balance AS "bookBalance", difference, created_at AS "createdAt"
+            FROM bank_reconciliations x WHERE x.bank_account_id=a.id ORDER BY statement_date DESC, created_at DESC LIMIT 1) r) AS "lastReconciliation"
+    FROM bank_accounts a WHERE a.store_id=$1`;
+const ENTRY_SQL = `
+  SELECT e.id, e.bank_account_id AS "bankAccountId", a.name AS "accountName", e.entry_date::text AS "date", e.kind, e.direction, e.amount, e.description, e.reference, e.status,
+         e.void_reason AS "voidReason", e.created_at AS "createdAt", u.full_name AS "createdByName", m.id AS "cashMovementId"
+    FROM bank_entries e JOIN bank_accounts a ON a.id=e.bank_account_id JOIN users u ON u.id=e.created_by LEFT JOIN cash_movements m ON m.bank_entry_id=e.id`;
+const MOVE_SQL = `
+  SELECT m.id, m.cash_session_id AS "cashSessionId", m.kind, m.amount, m.description, m.reference, m.status, m.void_reason AS "voidReason", m.bank_entry_id AS "bankEntryId",
+         ba.name AS "bankAccountName", m.created_at AS "createdAt", u.full_name AS "createdByName"
+    FROM cash_movements m JOIN users u ON u.id=m.created_by LEFT JOIN bank_entries be ON be.id=m.bank_entry_id LEFT JOIN bank_accounts ba ON ba.id=be.bank_account_id`;
+
+@Injectable()
+export class CashflowService {
+  constructor(private readonly db: DbService, private readonly audit: AuditService) {}
+
+  private async today(c: { query: PoolClient['query'] }, storeId: string): Promise<string> {
+    return (await (c as PoolClient).query<{ d: string }>(`SELECT (now() AT TIME ZONE timezone)::date::text AS d FROM stores WHERE id=$1`, [storeId])).rows[0].d;
+  }
+
+  // ===== Rekening =====
+  async accounts(a: Actor) { return (await this.db.query(`${ACCOUNT_SQL} ORDER BY a.is_active DESC, a.name`, [a.storeId])).rows; }
+  private async account(a: Actor, id: string) {
+    const r = (await this.db.query(`${ACCOUNT_SQL} AND a.id=$2`, [a.storeId, id])).rows[0];
+    if (!r) throw notFound('Rekening');
+    return r;
+  }
+
+  async createAccount(a: Actor, dto: AccountDto) {
+    if (!isValidDate(dto.openingDate)) throw badRequest('VALIDATION_ERROR', 'Tanggal saldo awal tidak valid');
+    const id = await this.db.tx(async (c) => {
+      if (dto.openingDate > (await this.today(c, a.storeId))) throw badRequest('DATE_IN_FUTURE', 'Tanggal saldo awal tidak boleh di masa depan');
+      if ((await c.query('SELECT 1 FROM bank_accounts WHERE store_id=$1 AND lower(name)=lower($2)', [a.storeId, dto.name.trim()])).rowCount) throw conflict('ACCOUNT_NAME_EXISTS', 'Nama rekening sudah dipakai');
+      const r = (await c.query<{ id: string }>(
+        `INSERT INTO bank_accounts(store_id, name, bank_name, account_hint, opening_balance, opening_date, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+        [a.storeId, dto.name.trim(), dto.bankName?.trim() || null, dto.accountHint ?? null, dto.openingBalance, dto.openingDate, a.id])).rows[0];
+      await this.audit.log(a, a.storeId, 'bank.account.created', 'bank_account', r.id, { name: dto.name.trim(), openingBalance: dto.openingBalance, openingDate: dto.openingDate }, c);
+      return r.id;
+    });
+    return this.account(a, id);
+  }
+
+  async patchAccount(a: Actor, id: string, dto: PatchAccountDto) {
+    await this.db.tx(async (c) => {
+      const name = dto.name?.trim();
+      if (name && (await c.query('SELECT 1 FROM bank_accounts WHERE store_id=$1 AND lower(name)=lower($2) AND id<>$3', [a.storeId, name, id])).rowCount) throw conflict('ACCOUNT_NAME_EXISTS', 'Nama rekening sudah dipakai');
+      const r = await c.query(
+        `UPDATE bank_accounts SET name=COALESCE($3,name), bank_name=COALESCE($4,bank_name), account_hint=COALESCE($5,account_hint), is_active=COALESCE($6,is_active) WHERE id=$1 AND store_id=$2 RETURNING id`,
+        [id, a.storeId, name ?? null, dto.bankName?.trim() ?? null, dto.accountHint ?? null, dto.isActive ?? null]);
+      if (!r.rowCount) throw notFound('Rekening');
+      await this.audit.log(a, a.storeId, 'bank.account.updated', 'bank_account', id, { ...dto }, c);
+    });
+    return this.account(a, id);
+  }
+
+  // ===== Mutasi =====
+  private async lockAccount(c: PoolClient, a: Actor, id: string, forEntryDate?: string) {
+    const acc = (await c.query<{ is_active: boolean; opening_date: string }>(
+      'SELECT is_active, opening_date::text FROM bank_accounts WHERE id=$1 AND store_id=$2 FOR UPDATE', [id, a.storeId])).rows[0];
+    if (!acc) throw notFound('Rekening');
+    if (!acc.is_active) throw conflict('ACCOUNT_INACTIVE', 'Rekening nonaktif');
+    if (forEntryDate) {
+      if (!isValidDate(forEntryDate)) throw badRequest('VALIDATION_ERROR', 'Tanggal tidak valid');
+      if (forEntryDate > (await this.today(c, a.storeId))) throw badRequest('DATE_IN_FUTURE', 'Tanggal tidak boleh di masa depan');
+      if (forEntryDate < acc.opening_date) throw badRequest('DATE_BEFORE_OPENING', `Tanggal tidak boleh sebelum tanggal saldo awal rekening (${acc.opening_date})`);
+    }
+  }
+
+  async entries(a: Actor, q: ListEntriesQuery) {
+    for (const d of [q.from, q.to]) if (d && !isValidDate(d)) throw badRequest('VALIDATION_ERROR', 'Tanggal tidak valid');
+    return (await this.db.query(
+      `${ENTRY_SQL} WHERE e.store_id=$1 AND ($2::uuid IS NULL OR e.bank_account_id=$2) AND ($3::date IS NULL OR e.entry_date>=$3) AND ($4::date IS NULL OR e.entry_date<=$4)
+        ORDER BY e.entry_date DESC, e.created_at DESC LIMIT 500`, [a.storeId, q.accountId ?? null, q.from ?? null, q.to ?? null])).rows;
+  }
+
+  async createEntry(a: Actor, dto: EntryDto) {
+    await this.db.tx(async (c) => {
+      const prev = (await c.query<{ bank_account_id: string }>('SELECT bank_account_id FROM bank_entries WHERE id=$1 AND store_id=$2', [dto.id, a.storeId])).rows[0];
+      if (prev) { if (prev.bank_account_id !== dto.bankAccountId) throw conflict('ID_CONFLICT', 'ID mutasi sudah dipakai'); return; } // kirim ulang
+      await this.lockAccount(c, a, dto.bankAccountId, dto.date);
+      const dir = (IN_KINDS as readonly string[]).includes(dto.kind) ? 'IN' : 'OUT';
+      await c.query(
+        `INSERT INTO bank_entries(id, store_id, bank_account_id, entry_date, kind, direction, amount, description, reference, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [dto.id, a.storeId, dto.bankAccountId, dto.date, dto.kind, dir, dto.amount, dto.description.trim(), dto.reference?.trim() || null, a.id]);
+      await this.audit.log(a, a.storeId, 'bank.entry.created', 'bank_entry', dto.id, { accountId: dto.bankAccountId, kind: dto.kind, amount: dto.amount, date: dto.date }, c);
+    });
+    return (await this.db.query(`${ENTRY_SQL} WHERE e.id=$1 AND e.store_id=$2`, [dto.id, a.storeId])).rows[0];
+  }
+
+  async voidEntry(a: Actor, id: string, dto: ReasonDto) {
+    await this.db.tx(async (c) => {
+      const e = (await c.query<{ status: string; kind: string; amount: number }>('SELECT status, kind, amount FROM bank_entries WHERE id=$1 AND store_id=$2 FOR UPDATE', [id, a.storeId])).rows[0];
+      if (!e) throw notFound('Mutasi');
+      if (e.status === 'VOIDED') return;
+      if (e.kind === 'ATM_WITHDRAWAL') throw conflict('USE_CASH_MOVEMENT', 'Tarik tunai ATM dibatalkan lewat cash-in laci yang terkait');
+      await c.query(`UPDATE bank_entries SET status='VOIDED', void_reason=$2, voided_by=$3, voided_at=now() WHERE id=$1`, [id, dto.reason.trim(), a.id]);
+      await this.audit.log(a, a.storeId, 'bank.entry.voided', 'bank_entry', id, { reason: dto.reason, amount: e.amount, kind: e.kind }, c);
+    });
+    return (await this.db.query(`${ENTRY_SQL} WHERE e.id=$1 AND e.store_id=$2`, [id, a.storeId])).rows[0];
+  }
+
+  // ===== Rekonsiliasi =====
+  async reconcile(a: Actor, accountId: string, dto: ReconcileDto) {
+    if (!isValidDate(dto.statementDate)) throw badRequest('VALIDATION_ERROR', 'Tanggal tidak valid');
+    return this.db.tx(async (c) => {
+      const acc = (await c.query<{ opening_balance: number; opening_date: string }>('SELECT opening_balance, opening_date::text FROM bank_accounts WHERE id=$1 AND store_id=$2 FOR UPDATE', [accountId, a.storeId])).rows[0];
+      if (!acc) throw notFound('Rekening');
+      if (dto.statementDate > (await this.today(c, a.storeId))) throw badRequest('DATE_IN_FUTURE', 'Tanggal mutasi tidak boleh di masa depan');
+      if (dto.statementDate < acc.opening_date) throw badRequest('DATE_BEFORE_OPENING', 'Tanggal sebelum saldo awal rekening');
+      const book = (await c.query<{ b: number }>(
+        `SELECT COALESCE(SUM(CASE direction WHEN 'IN' THEN amount ELSE -amount END),0)::numeric AS b FROM bank_entries WHERE bank_account_id=$1 AND status='POSTED' AND entry_date<=$2`, [accountId, dto.statementDate])).rows[0].b + acc.opening_balance;
+      const diff = dto.statementBalance - book;
+      if (diff !== 0 && !dto.note?.trim()) throw badRequest('DIFFERENCE_NOTE_REQUIRED', 'Catatan wajib diisi bila saldo bank berbeda dari catatan aplikasi');
+      const r = (await c.query<{ id: string }>(
+        `INSERT INTO bank_reconciliations(store_id, bank_account_id, statement_date, statement_balance, book_balance, difference, note, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+        [a.storeId, accountId, dto.statementDate, dto.statementBalance, book, diff, dto.note?.trim() || null, a.id])).rows[0];
+      await this.audit.log(a, a.storeId, 'bank.reconciled', 'bank_account', accountId, { statementDate: dto.statementDate, statementBalance: dto.statementBalance, bookBalance: book, difference: diff }, c);
+      return { id: r.id, statementDate: dto.statementDate, statementBalance: dto.statementBalance, bookBalance: book, difference: diff, balanced: diff === 0 };
+    });
+  }
+
+  async reconciliations(a: Actor, accountId: string) {
+    await this.account(a, accountId);
+    return (await this.db.query(
+      `SELECT r.id, r.statement_date::text AS "statementDate", r.statement_balance AS "statementBalance", r.book_balance AS "bookBalance", r.difference, r.note, r.created_at AS "createdAt", u.full_name AS "createdByName"
+         FROM bank_reconciliations r JOIN users u ON u.id=r.created_by WHERE r.bank_account_id=$1 ORDER BY r.statement_date DESC, r.created_at DESC LIMIT 100`, [accountId])).rows;
+  }
+
+  // ===== Cash-in laci =====
+  async openSessions(a: Actor) {
+    const rows = (await this.db.query<{ id: string }>(
+      `SELECT s.id, s.opened_at AS "openedAt", s.opening_cash AS "openingCash", u.full_name AS "openedByName" FROM cash_sessions s JOIN users u ON u.id=s.opened_by WHERE s.store_id=$1 AND s.status='OPEN' ORDER BY s.opened_at`, [a.storeId])).rows;
+    const { cashTotals } = await import('../../common/cash');
+    return Promise.all(rows.map(async (r) => ({ ...r, expectedCash: (await cashTotals(this.db, r.id)).expected })));
+  }
+
+  async movements(a: Actor, sessionId?: string) {
+    return (await this.db.query(`${MOVE_SQL} WHERE m.store_id=$1 AND ($2::uuid IS NULL OR m.cash_session_id=$2) ORDER BY m.created_at DESC LIMIT 200`, [a.storeId, sessionId ?? null])).rows;
+  }
+
+  async createMovement(a: Actor, dto: MovementDto) {
+    await this.db.tx(async (c) => {
+      const prev = (await c.query<{ cash_session_id: string }>('SELECT cash_session_id FROM cash_movements WHERE id=$1 AND store_id=$2', [dto.id, a.storeId])).rows[0];
+      if (prev) { if (prev.cash_session_id !== dto.cashSessionId) throw conflict('ID_CONFLICT', 'ID sudah dipakai'); return; } // kirim ulang
+      const s = (await c.query<{ status: string }>('SELECT status FROM cash_sessions WHERE id=$1 AND store_id=$2 FOR UPDATE', [dto.cashSessionId, a.storeId])).rows[0];
+      if (!s) throw notFound('Shift');
+      if (s.status !== 'OPEN') throw conflict('SHIFT_CLOSED', 'Shift sudah ditutup; uang masuk tidak bisa dicatat');
+      let bankEntryId: string | null = null;
+      if (dto.kind === 'ATM_WITHDRAWAL') {
+        if (!dto.bankAccountId) throw badRequest('BANK_ACCOUNT_REQUIRED', 'Pilih rekening yang ditarik untuk tarik tunai ATM');
+        const today = await this.today(c, a.storeId);
+        await this.lockAccount(c, a, dto.bankAccountId, today);
+        bankEntryId = (await c.query<{ id: string }>(
+          `INSERT INTO bank_entries(id, store_id, bank_account_id, entry_date, kind, direction, amount, description, reference, created_by)
+           VALUES (gen_random_uuid(),$1,$2,$3,'ATM_WITHDRAWAL','OUT',$4,$5,$6,$7) RETURNING id`,
+          [a.storeId, dto.bankAccountId, today, dto.amount, `Tarik tunai ATM: ${dto.description.trim()}`, dto.reference?.trim() || null, a.id])).rows[0].id;
+      } else if (dto.bankAccountId) throw badRequest('VALIDATION_ERROR', 'Rekening hanya untuk tarik tunai ATM');
+      await c.query(
+        `INSERT INTO cash_movements(id, store_id, cash_session_id, kind, amount, description, reference, bank_entry_id, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [dto.id, a.storeId, dto.cashSessionId, dto.kind, dto.amount, dto.description.trim(), dto.reference?.trim() || null, bankEntryId, a.id]);
+      await this.audit.log(a, a.storeId, 'cash.movement.created', 'cash_movement', dto.id, { kind: dto.kind, amount: dto.amount, cashSessionId: dto.cashSessionId, bankEntryId }, c);
+    });
+    return (await this.db.query(`${MOVE_SQL} WHERE m.id=$1 AND m.store_id=$2`, [dto.id, a.storeId])).rows[0];
+  }
+
+  async voidMovement(a: Actor, id: string, dto: ReasonDto) {
+    await this.db.tx(async (c) => {
+      const m = (await c.query<{ status: string; cash_session_id: string; amount: number; bank_entry_id: string | null }>(
+        'SELECT status, cash_session_id, amount, bank_entry_id FROM cash_movements WHERE id=$1 AND store_id=$2 FOR UPDATE', [id, a.storeId])).rows[0];
+      if (!m) throw notFound('Cash-in');
+      if (m.status === 'VOIDED') return;
+      await assertDrawerCash(c, m.cash_session_id, m.amount); // shift harus terbuka dan kas tidak boleh jadi negatif
+      await c.query(`UPDATE cash_movements SET status='VOIDED', void_reason=$2, voided_by=$3, voided_at=now() WHERE id=$1`, [id, dto.reason.trim(), a.id]);
+      if (m.bank_entry_id) await c.query(`UPDATE bank_entries SET status='VOIDED', void_reason=$2, voided_by=$3, voided_at=now() WHERE id=$1`, [m.bank_entry_id, `Cash-in dibatalkan: ${dto.reason.trim()}`, a.id]);
+      await this.audit.log(a, a.storeId, 'cash.movement.voided', 'cash_movement', id, { reason: dto.reason, amount: m.amount }, c);
+    });
+    return (await this.db.query(`${MOVE_SQL} WHERE m.id=$1 AND m.store_id=$2`, [id, a.storeId])).rows[0];
+  }
+}
+
+@ApiTags('cash')
+@Controller()
+export class CashflowController {
+  constructor(private readonly svc: CashflowService) {}
+
+  @Get('bank/accounts') @RequirePermissions('bank.view')
+  accounts(@CurrentActor() a: Actor) { return this.svc.accounts(a); }
+  @Post('bank/accounts') @RequirePermissions('bank.manage')
+  createAccount(@CurrentActor() a: Actor, @Body() dto: AccountDto) { return this.svc.createAccount(a, dto); }
+  @Patch('bank/accounts/:id') @RequirePermissions('bank.manage')
+  patchAccount(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PatchAccountDto) { return this.svc.patchAccount(a, id, dto); }
+  @Get('bank/accounts/:id/reconciliations') @RequirePermissions('bank.view')
+  recons(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) { return this.svc.reconciliations(a, id); }
+  @Post('bank/accounts/:id/reconcile') @HttpCode(200) @RequirePermissions('bank.manage')
+  reconcile(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ReconcileDto) { return this.svc.reconcile(a, id, dto); }
+
+  @Get('bank/entries') @RequirePermissions('bank.view')
+  entries(@CurrentActor() a: Actor, @Query() q: ListEntriesQuery) { return this.svc.entries(a, q); }
+  @Post('bank/entries') @HttpCode(200) @RequirePermissions('bank.manage')
+  createEntry(@CurrentActor() a: Actor, @Body() dto: EntryDto) { return this.svc.createEntry(a, dto); }
+  @Post('bank/entries/:id/void') @HttpCode(200) @RequirePermissions('bank.manage')
+  voidEntry(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ReasonDto) { return this.svc.voidEntry(a, id, dto); }
+
+  @Get('cash/open-sessions') @RequirePermissions('cash.movement')
+  openSessions(@CurrentActor() a: Actor) { return this.svc.openSessions(a); }
+  @Get('cash/movements') @RequirePermissions('cash.movement')
+  movements(@CurrentActor() a: Actor, @Query('sessionId') sessionId?: string) {
+    if (sessionId !== undefined && !/^[0-9a-f-]{36}$/i.test(sessionId)) throw badRequest('VALIDATION_ERROR', 'sessionId tidak valid');
+    return this.svc.movements(a, sessionId);
+  }
+  @Post('cash/movements') @HttpCode(200) @RequirePermissions('cash.movement')
+  createMovement(@CurrentActor() a: Actor, @Body() dto: MovementDto) { return this.svc.createMovement(a, dto); }
+  @Post('cash/movements/:id/void') @HttpCode(200) @RequirePermissions('cash.movement')
+  voidMovement(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ReasonDto) { return this.svc.voidMovement(a, id, dto); }
+}
+
+@Module({ controllers: [CashflowController], providers: [CashflowService], exports: [CashflowService] })
+export class CashflowModule {}
