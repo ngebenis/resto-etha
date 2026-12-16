@@ -41,5 +41,14 @@ async function login(browser, user) {
     const acc = (await (await fetch(`${API}/bank/accounts`, { headers: { authorization: `Bearer ${tok}` } })).json()).data[0];
     assert.equal(acc.bookBalance, 4000000);
     log('saldo buku rekening berkurang menjadi Rp4.000.000');
+    await kasir.getByRole('button', { name: 'Batalkan', exact: true }).click();
+    assert.equal(await kasir.getByRole('button', { name: 'Batalkan cash-in' }).isDisabled(), true, 'alasan wajib');
+    await kasir.getByRole('textbox').last().fill('salah input');
+    await kasir.getByRole('button', { name: 'Batalkan cash-in' }).click();
+    await kasir.getByText('Cash-in dibatalkan').waitFor();
+    log('cash-in dibatalkan dari POS dengan alasan');
+    const acc2 = (await (await fetch(`${API}/bank/accounts`, { headers: { authorization: `Bearer ${tok}` } })).json()).data[0];
+    assert.equal(acc2.bookBalance, 5000000);
+    log('saldo rekening kembali Rp5.000.000');
   } finally { await browser.close(); }
 })().catch((e) => { console.error('GAGAL', e); process.exit(1); });

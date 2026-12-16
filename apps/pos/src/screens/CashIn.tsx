@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { formatRupiah } from '@resto/shared';
 import { api, uuid } from '../lib/api';
 import { useApp } from '../lib/store';
-import { Modal } from '../lib/ui';
+import { Modal, TextPrompt } from '../lib/ui';
 
 interface Account { id: string; name: string; isActive: boolean; bookBalance: number }
 interface Movement { id: string; kind: string; amount: number; description: string; status: string; bankAccountName: string | null; createdAt: string }
@@ -15,6 +15,7 @@ export function CashInModal({ shiftId, onClose }: { shiftId: string; onClose: ()
   const [moves, setMoves] = useState<Movement[]>([]);
   const [f, setF] = useState({ kind: 'ATM_WITHDRAWAL', accountId: '', amount: '', description: '' });
   const [busy, setBusy] = useState(false);
+  const [voidId, setVoidId] = useState<string | null>(null);
   const load = useCallback(async () => {
     try {
       const [m, a] = await Promise.all([api.get<Movement[]>(`/cash/movements?sessionId=${shiftId}`), can('bank.view') ? api.get<Account[]>('/bank/accounts') : Promise.resolve([] as Account[])]);
@@ -53,9 +54,15 @@ export function CashInModal({ shiftId, onClose }: { shiftId: string; onClose: ()
       </fieldset>
       <h3 className="mb-1 font-semibold">Cash-in shift ini</h3>
       <ul className="space-y-1 text-sm">
-        {moves.map((m) => <li key={m.id} className={`flex justify-between rounded-lg border p-2 ${m.status === 'VOIDED' ? 'text-slate-400 line-through' : ''}`}><span>{KIND[m.kind] ?? m.kind} · {m.description}{m.bankAccountName ? ` (${m.bankAccountName})` : ''}</span><span>{formatRupiah(m.amount)}</span></li>)}
+        {moves.map((m) => <li key={m.id} className={`flex justify-between rounded-lg border p-2 ${m.status === 'VOIDED' ? 'text-slate-400 line-through' : ''}`}><span>{KIND[m.kind] ?? m.kind} · {m.description}{m.bankAccountName ? ` (${m.bankAccountName})` : ''}</span><span className="flex items-center gap-2">{formatRupiah(m.amount)}{m.status === 'POSTED' && <button className="btn btn-ghost !min-h-9 text-sm" onClick={() => setVoidId(m.id)}>Batalkan</button>}</span></li>)}
         {!moves.length && <li className="text-slate-500">Belum ada cash-in.</li>}
       </ul>
+      {voidId && (
+        <TextPrompt title="Batalkan cash-in" label="Alasan pembatalan (uang dikeluarkan lagi dari laci; tarik ATM dikembalikan ke saldo rekening)" confirmText="Batalkan cash-in" onClose={() => setVoidId(null)}
+          onSubmit={async (reason) => {
+            try { await api.post(`/cash/movements/${voidId}/void`, { reason }); notify('Cash-in dibatalkan'); setVoidId(null); await load(); } catch (e) { fail(e); }
+          }} />
+      )}
     </Modal>
   );
 }
