@@ -6,6 +6,7 @@ import { DbService } from '../../db/db.service';
 import { AuditService } from '../../common/audit.service';
 import { renderPdf } from './reports.pdf';
 import { renderXlsx } from './reports.xlsx';
+import { QRIS_LAG_DAYS, matchQris } from './qris-match';
 import { REPORT_PDF_TYPES, ReportPdfType, buildReportSpec } from './reports.pdf-specs';
 
 /**
@@ -204,6 +205,34 @@ export class ReportsService {
       note: 'Uang titipan milik penitip: tidak masuk penjualan, pajak, maupun biaya. Saldo = QRIS yang diterima atas nama penitip - tunai yang sudah dibayarkan ke penitip. QRIS titipan ikut dalam uang masuk rekening, lihat pembanding QRIS di laporan Rekening.' };
   }
 
+  /** Rekonsiliasi QRIS per transaksi: pembayaran QRIS POS + titipan vs mutasi bank QRIS_SETTLEMENT (lihat qris-match.ts). */
+  async qrismatch(storeId: string, r: Range) {
+    const src = (await this.db.query(
+      `WITH s AS (SELECT timezone AS tz FROM stores WHERE id=$1)
+       SELECT p.id::text, (p.created_at AT TIME ZONE s.tz)::date::text AS date, p.amount::float8 AS amount, p.reference, 'POS'::text AS origin, 'Order ' || o.order_no AS label
+         FROM payments p CROSS JOIN s JOIN orders o ON o.id=p.order_id
+        WHERE p.store_id=$1 AND p.method='QRIS_STATIC' AND p.status='VERIFIED' AND (p.created_at AT TIME ZONE s.tz)::date BETWEEN $2::date AND $3::date
+       UNION ALL
+       SELECT e.id::text, e.entry_date::text, e.amount::float8, e.reference, 'TITIPAN', 'Titipan ' || v.name
+         FROM consignment_entries e JOIN consignment_vendors v ON v.id=e.vendor_id
+        WHERE e.store_id=$1 AND e.kind='QRIS_RECEIVED' AND e.status='POSTED' AND e.entry_date BETWEEN $2::date AND $3::date`, [storeId, r.from, r.to])).rows as { id: string; date: string; amount: number; reference: string | null; origin: 'POS' | 'TITIPAN'; label: string }[];
+    const banks = (await this.db.query(
+      `SELECT e.id::text, e.entry_date::text AS date, e.amount::float8 AS amount, e.reference, a.name || ' · ' || e.description AS description
+         FROM bank_entries e JOIN bank_accounts a ON a.id=e.bank_account_id
+        WHERE e.store_id=$1 AND e.kind='QRIS_SETTLEMENT' AND e.status='POSTED' AND e.entry_date BETWEEN $2::date AND ($3::date + $4::int)`, [storeId, r.from, r.to, QRIS_LAG_DAYS])).rows as { id: string; date: string; amount: number; reference: string | null; description: string }[];
+    const m = matchQris(src, banks);
+    const rows: Record<string, unknown>[] = [];
+    for (const p of m.pairs) for (const x of p.sources) rows.push({ status: 'Cocok', by: p.by, date: x.date, label: x.label, amount: x.amount, reference: x.reference, bankDate: p.bank.date, bankDescription: p.bank.description });
+    for (const x of m.unmatchedSources) rows.push({ status: 'Belum masuk rekening', by: null, date: x.date, label: x.label, amount: x.amount, reference: x.reference, bankDate: null, bankDescription: null });
+    const bankOnly = m.unmatchedBank.filter((b) => b.date <= r.to);
+    for (const b of bankOnly) rows.push({ status: 'Masuk rekening tanpa pembayaran', by: null, date: null, label: null, amount: b.amount, reference: b.reference, bankDate: b.date, bankDescription: b.description });
+    const sum = (xs: { amount: number }[]) => xs.reduce((a, b) => a + Number(b.amount), 0);
+    const matchedSrc = m.pairs.flatMap((p) => p.sources);
+    return { range: r, rows,
+      totals: { matched: matchedSrc.length, matchedAmount: sum(matchedSrc), unmatchedPos: m.unmatchedSources.length, unmatchedPosAmount: sum(m.unmatchedSources), bankOnly: bankOnly.length, bankOnlyAmount: sum(bankOnly) },
+      note: `Pencocokan otomatis per transaksi: (1) nomor referensi + nominal sama, (2) nominal sama dan masuk rekening 0-${QRIS_LAG_DAYS} hari setelah pembayaran, (3) satu mutasi = jumlah beberapa pembayaran sehari. Pencocokan memakai nominal; bila bank memotong biaya (MDR) nominal bisa berbeda dan baris tampil "belum masuk rekening". Pembayaran yang belum masuk rekening perlu dicek di aplikasi merchant. Pembayaran pada ${QRIS_LAG_DAYS} hari terakhir periode mungkin belum sempat masuk.` };
+  }
+
   /** Arus kas laci: dari mana uang masuk (omzet tunai, cash-in) dan untuk apa keluar (refund, pengeluaran per kategori, upah), menurut shift yang DITUTUP pada periode. */
   async cashflow(storeId: string, r: Range) {
     const q = (sql: string) => this.db.query(sql, [storeId, r.from, r.to]);
@@ -337,7 +366,7 @@ export class ReportsController {
   /** PDF/Excel dibuat dari data ReportsService yang sama dengan layar laporan. Dikirim sebagai base64 dalam envelope agar klien (token/refresh) tidak berubah. */
   private async pdf(a: Actor, type: ReportPdfType, f?: string, t?: string, by?: string, format: ExportFormat = 'pdf'): Promise<ExportResult> {
     if (by && by !== 'product' && by !== 'category') throw badRequest('VALIDATION_ERROR', 'by harus product atau category');
-    if (type === 'bank' && !hasPerm(a, 'bank.view')) throw forbidden();
+    if ((type === 'bank' || type === 'qrismatch') && !hasPerm(a, 'bank.view')) throw forbidden();
     const svc = this.svc;
     let data: Record<string, unknown>; let from: string; let to: string;
     if (type === 'dashboard') { const d = await svc.dashboard(a.storeId, t); data = d as unknown as Record<string, unknown>; from = to = d.date; }
@@ -396,6 +425,8 @@ export class ReportsController {
   async cashflow(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.svc.cashflow(a.storeId, await this.r(a, f, t)); }
   @Get('bank') @RequirePermissions('report.view', 'bank.view')
   async bank(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.svc.bank(a.storeId, await this.r(a, f, t)); }
+  @Get('qrismatch') @RequirePermissions('report.view', 'bank.view')
+  async qrismatch(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.svc.qrismatch(a.storeId, await this.r(a, f, t)); }
   @Get('consignment') @RequirePermissions('report.view')
   async consignment(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.svc.consignment(a.storeId, await this.r(a, f, t)); }
   @Get('purchasing') @RequirePermissions('report.view')

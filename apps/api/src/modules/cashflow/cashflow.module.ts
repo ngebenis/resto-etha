@@ -2,7 +2,9 @@ import { Body, Controller, Get, HttpCode, Injectable, Module, Param, ParseUUIDPi
 import { ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
+import { createHash } from 'node:crypto';
 import { PoolClient } from 'pg';
+import { ArrayMaxSize, ArrayMinSize, IsArray, ValidateNested } from 'class-validator';
 import { AuditService } from '../../common/audit.service';
 import { assertDrawerCash } from '../../common/cash';
 import { isValidDate } from '../../common/dates';
@@ -40,6 +42,21 @@ class EntryDto {
   @IsOptional() @IsString() @MaxLength(100) reference?: string;
 }
 const CASH_OUT_KINDS = ['BANK_DEPOSIT', 'OWNER_WITHDRAWAL'] as const;
+const IMPORT_IN_KINDS = ['QRIS_SETTLEMENT', 'TRANSFER_IN', 'OTHER_IN'] as const;
+const IMPORT_OUT_KINDS = ['BANK_FEE', 'TRANSFER_OUT', 'OTHER_OUT', 'OWNER_WITHDRAWAL'] as const;
+class ImportRowDto {
+  @Matches(DATE) date!: string;
+  @IsIn(['IN', 'OUT']) direction!: 'IN' | 'OUT';
+  @Type(() => Number) @IsInt() @Min(1) @Max(1_000_000_000_000) amount!: number;
+  @IsString() @MinLength(1) @MaxLength(200) description!: string;
+  @IsOptional() @IsString() @MaxLength(100) reference?: string;
+  @IsOptional() @IsIn([...IMPORT_IN_KINDS, ...IMPORT_OUT_KINDS]) kind?: string;
+  /** Impor walau sudah ada catatan manual dengan tanggal, arah, dan nominal sama. */
+  @IsOptional() @IsBoolean() force?: boolean;
+}
+class ImportDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500) @ValidateNested({ each: true }) @Type(() => ImportRowDto) rows!: ImportRowDto[];
+}
 class CashOutDto {
   @IsUUID() id!: string;
   @IsUUID() cashSessionId!: string;
@@ -178,6 +195,75 @@ export class CashflowService {
       await this.audit.log(a, a.storeId, 'bank.entry.voided', 'bank_entry', id, { reason: dto.reason, amount: e.amount, kind: e.kind }, c);
     });
     return (await this.db.query(`${ENTRY_SQL} WHERE e.id=$1 AND e.store_id=$2`, [id, a.storeId])).rows[0];
+  }
+
+  // ===== Impor mutasi bank =====
+  private suggestKind(r: ImportRowDto) {
+    const d = r.description.toLowerCase();
+    if (r.direction === 'IN') return /qris|mpan|nobu|gopay|ovo|dana|shopee|linkaja/.test(d) ? 'QRIS_SETTLEMENT' : 'TRANSFER_IN';
+    return /biaya|adm\b|admin|fee|pajak|bunga/.test(d) ? 'BANK_FEE' : 'OTHER_OUT';
+  }
+
+  /** Hash stabil per baris (rekening+tanggal+arah+nominal+referensi/keterangan) + urutan kemunculan agar baris kembar dalam satu berkas tetap berbeda. */
+  private hashRows(accountId: string, rows: ImportRowDto[]) {
+    const seen = new Map<string, number>();
+    return rows.map((r) => {
+      const base = [accountId, r.date, r.direction, r.amount, (r.reference ?? '').trim().toLowerCase() || r.description.trim().toLowerCase().replace(/\s+/g, ' ')].join('|');
+      const n = (seen.get(base) ?? 0) + 1; seen.set(base, n);
+      return createHash('sha256').update(`${base}|${n}`).digest('hex');
+    });
+  }
+
+  private async classifyImport(c: PoolClient, a: Actor, accountId: string, dto: ImportDto) {
+    for (const r of dto.rows) if (!isValidDate(r.date)) throw badRequest('VALIDATION_ERROR', `Tanggal tidak valid: ${r.date}`);
+    const acc = (await c.query<{ opening_date: string }>('SELECT opening_date::text FROM bank_accounts WHERE id=$1 AND store_id=$2', [accountId, a.storeId])).rows[0];
+    if (!acc) throw notFound('Rekening');
+    const today = await this.today(c, a.storeId);
+    const hashes = this.hashRows(accountId, dto.rows);
+    const imported = new Set((await c.query<{ h: string }>('SELECT import_hash AS h FROM bank_entries WHERE bank_account_id=$1 AND import_hash = ANY($2)', [accountId, hashes])).rows.map((x) => x.h));
+    const manual = (await c.query<{ id: string; entry_date: string; direction: string; amount: number }>(
+      `SELECT id, entry_date::text, direction, amount::float8 AS amount FROM bank_entries WHERE bank_account_id=$1 AND status='POSTED' AND import_hash IS NULL AND entry_date BETWEEN $2::date AND $3::date`,
+      [accountId, dto.rows.map((r) => r.date).sort()[0], dto.rows.map((r) => r.date).sort().slice(-1)[0]])).rows;
+    const claimed = new Set<string>();
+    return dto.rows.map((r, i) => {
+      let problem: string | null = null; let duplicate: 'IMPORTED' | 'MANUAL' | null = null;
+      if (r.date > today) problem = 'Tanggal di masa depan';
+      else if (r.date < acc.opening_date) problem = `Sebelum tanggal saldo awal (${acc.opening_date})`;
+      const kind = r.kind ?? this.suggestKind(r);
+      if (!problem && !((r.direction === 'IN' ? IMPORT_IN_KINDS : IMPORT_OUT_KINDS) as readonly string[]).includes(kind)) problem = 'Jenis tidak sesuai arah mutasi';
+      if (imported.has(hashes[i])) duplicate = 'IMPORTED';
+      else {
+        const m = manual.find((x) => !claimed.has(x.id) && x.entry_date === r.date && x.direction === r.direction && x.amount === r.amount);
+        if (m) { duplicate = 'MANUAL'; if (!r.force) claimed.add(m.id); }
+      }
+      return { index: i, hash: hashes[i], kind, problem, duplicate };
+    });
+  }
+
+  async importPreview(a: Actor, accountId: string, dto: ImportDto) {
+    return this.db.tx(async (c) => ({ rows: await this.classifyImport(c, a, accountId, dto) }));
+  }
+
+  async importRows(a: Actor, accountId: string, dto: ImportDto) {
+    return this.db.tx(async (c) => {
+      await this.lockAccount(c, a, accountId);
+      const cls = await this.classifyImport(c, a, accountId, dto);
+      const bad = cls.find((x) => x.problem);
+      if (bad) throw badRequest('IMPORT_ROW_INVALID', `Baris ${bad.index + 1}: ${bad.problem}`);
+      let inserted = 0; let skippedImported = 0; let skippedManual = 0;
+      for (const x of cls) {
+        const r = dto.rows[x.index];
+        if (x.duplicate === 'IMPORTED') { skippedImported++; continue; }
+        if (x.duplicate === 'MANUAL' && !r.force) { skippedManual++; continue; }
+        await c.query(
+          `INSERT INTO bank_entries(id, store_id, bank_account_id, entry_date, kind, direction, amount, description, reference, source, import_hash, created_by)
+           VALUES (gen_random_uuid(),$1,$2,$3,$4,$5,$6,$7,$8,'IMPORT',$9,$10)`,
+          [a.storeId, accountId, r.date, x.kind, r.direction, r.amount, r.description.trim(), r.reference?.trim() || null, x.hash, a.id]);
+        inserted++;
+      }
+      await this.audit.log(a, a.storeId, 'bank.import', 'bank_account', accountId, { rows: dto.rows.length, inserted, skippedImported, skippedManual }, c);
+      return { inserted, skippedImported, skippedManual };
+    });
   }
 
   // ===== Rekonsiliasi =====
@@ -341,6 +427,11 @@ export class CashflowController {
   recons(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) { return this.svc.reconciliations(a, id); }
   @Post('bank/accounts/:id/reconcile') @HttpCode(200) @RequirePermissions('bank.manage')
   reconcile(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ReconcileDto) { return this.svc.reconcile(a, id, dto); }
+
+  @Post('bank/accounts/:id/import/preview') @HttpCode(200) @RequirePermissions('bank.manage')
+  importPreview(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ImportDto) { return this.svc.importPreview(a, id, dto); }
+  @Post('bank/accounts/:id/import') @HttpCode(200) @RequirePermissions('bank.manage')
+  importRows(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ImportDto) { return this.svc.importRows(a, id, dto); }
 
   @Get('bank/entries') @RequirePermissions('bank.view')
   entries(@CurrentActor() a: Actor, @Query() q: ListEntriesQuery) { return this.svc.entries(a, q); }

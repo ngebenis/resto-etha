@@ -39,6 +39,16 @@ Cash-in juga bisa dicatat dan dibatalkan (alasan wajib; hanya selama shift terbu
 - **Penarikan owner dari laci** (`OWNER_WITHDRAWAL`): uang keluar laci yang dibawa owner. Bukan biaya, bukan gaji, dan tidak masuk laporan Pengeluaran; tampil di Arus kas laci dan kolom "Setor/tarik owner" laporan Shift. **Penarikan owner dari rekening** dicatat di admin (Kas & Bank → mutasi, jenis "Penarikan owner").
 - **Batas nominal** (admin: Kas & Bank → "Batas nominal", izin `cash.approve`, API `GET/POST /cash/settings`): default **tanpa batas**. Bila diisi, cash-in, setor tunai, dan penarikan owner di atas batas hanya bisa dicatat user dengan izin `cash.approve` (Owner/Manager); lainnya ditolak `APPROVAL_REQUIRED`. Belum ada antrean persetujuan: user berwenang mencatat sendiri. Pada database yang sudah berjalan, tambahkan izin `cash.approve` ke role lewat tab Role & izin.
 
+## Impor mutasi bank (CSV)
+Admin → Kas & Bank → **Impor mutasi bank (CSV)** (izin `bank.manage`, API `POST /bank/accounts/:id/import/preview` dan `/import`, maks. 500 baris per impor). Format CSV tiap bank berbeda, jadi kolom dipetakan sendiri: tanggal, keterangan, referensi (opsional), nominal (satu kolom bertanda +/− atau akhiran CR/DB, atau dua kolom debit/kredit), format tanggal (hari/bulan/tahun atau tahun-bulan-hari), dan format angka (1.234,56 atau 1,234.56). Nominal berpecahan (bukan Rupiah bulat) ditolak. Pemisah `,` `;` atau tab terdeteksi otomatis.
+- Pratinjau mengusulkan jenis (QRIS/transfer masuk, biaya bank/keluar lain) dari kata kunci keterangan; **periksa dan ubah per baris** sebelum impor.
+- **Anti-ganda:** tiap baris punya sidik jari (rekening, tanggal, arah, nominal, referensi/keterangan, urutan kemunculan). Impor ulang berkas yang sama dilewati. Baris yang sama tanggal, arah, dan nominalnya dengan catatan manual (mis. tarik ATM atau biaya bank yang sudah dicatat) juga dilewati, kecuali dicentang "paksa".
+- Baris impor bertanda `source=IMPORT`; tanggal tidak boleh di masa depan atau sebelum tanggal saldo awal rekening. Seluruh impor satu transaksi dan tercatat di audit log (`bank.import`). Mutasi hasil impor dapat dibatalkan seperti mutasi manual.
+- Tidak ada impor otomatis lewat API bank: berkas diunduh dan diunggah manual. Format bank tertentu (mis. kolom ganda atau baris ringkasan di akhir berkas) mungkin perlu dirapikan dulu.
+
+## Rekonsiliasi QRIS per transaksi
+Laporan **Cocok QRIS** (`/reports/qrismatch`, butuh `report.view` dan `bank.view`; PDF/Excel) mencocokkan tiap pembayaran QRIS POS dan tiap catatan QRIS titipan dengan mutasi bank jenis "QRIS masuk": (1) nomor referensi dan nominal sama; (2) nominal sama dan masuk rekening 0–3 hari setelah pembayaran; (3) satu mutasi sama dengan jumlah beberapa pembayaran pada hari yang sama (settlement gabungan). Hasil: transaksi cocok, pembayaran **belum masuk rekening** (perlu dicek di aplikasi merchant), dan mutasi **masuk tanpa pembayaran** (periksa apakah uang titipan atau salah catat). Batasan: pencocokan memakai nominal, sehingga potongan biaya MDR membuat nominal berbeda dan baris tampil belum cocok; belum ada pencocokan manual satu per satu.
+
 ## Titipan (krupuk, dll.) — `consignment_vendors`, `consignment_entries`
 Penjual lain menitipkan dagangan; pelanggan membayarnya lewat **QRIS restoran**, lalu owner membayar penjualnya **tunai dari laci**. Uang ini **bukan penjualan, bukan pajak/service, bukan biaya**.
 - Catatan `QRIS_RECEIVED`: QRIS yang masuk atas nama penitip. Wajib isi bukti (no. referensi/jam di aplikasi merchant): kasir memverifikasi dulu, bukan dari pengakuan pelanggan. Menambah saldo utang ke penitip; tidak menyentuh kas laci.
@@ -52,7 +62,6 @@ Penjual lain menitipkan dagangan; pelanggan membayarnya lewat **QRIS restoran**,
 Owner dan Manager: semuanya. Supervisor dan Kasir: `cash.movement` dan `bank.view`. Keputusan owner: peran supervisor tidak dipakai karena kasir adalah owner sendiri, sehingga kasir boleh mencatat cash-in. Pada database yang sudah berjalan, seed tidak mengubah role yang ada: tambahkan izin lewat tab Role & izin. Ubah lewat tab Role & izin bila nanti ada kasir lain.
 
 ## Belum ada / perlu keputusan
-- Setor tunai ke rekening, penarikan owner, dan tukar receh.
-- Impor otomatis mutasi bank (CSV/m-banking): pencocokan saat ini manual lewat saldo akhir.
-- Approval supervisor untuk cash-in besar (tidak ada batas nominal saat ini).
-- Mutasi tertentu (QRIS) belum bisa dicocokkan satu per satu dengan transaksi POS; hanya total periode.
+- Tukar receh.
+- Antrean persetujuan cash-in besar (saat ini hanya batas nominal: di atas batas harus dicatat user dengan `cash.approve`).
+- Pencocokan QRIS manual satu per satu (saat ini otomatis berdasarkan nominal/referensi).

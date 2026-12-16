@@ -3,6 +3,7 @@ import { uuid as randomId } from '@resto/api-client';
 import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 import { rp, useAct, useLoad } from '../lib/ui';
+import { BankImport } from './BankImport';
 
 interface Account { id: string; name: string; bankName: string | null; accountHint: string | null; openingBalance: number; openingDate: string; isActive: boolean; bookBalance: number; lastReconciliation: { statementDate: string; statementBalance: number; difference: number } | null }
 interface Entry { id: string; accountName: string; date: string; kind: string; direction: 'IN' | 'OUT'; amount: number; description: string; reference: string | null; status: string; voidReason: string | null; cashMovementId: string | null }
@@ -46,6 +47,8 @@ export function Bank() {
           </div>
         </section>
       )}
+
+      {manage && <BankImport accounts={accounts ?? []} onDone={reload} />}
 
       <section>
         <h3 className="mb-2 text-lg font-semibold">Rekening bank</h3>

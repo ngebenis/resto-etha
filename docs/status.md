@@ -19,3 +19,6 @@
 1. Konfirmasi asumsi di `docs/architecture.md` + data resmi menu/harga/pajak.
 2. Uji printer fisik (cetak tes, lebar kolom, pemotong) lalu bungkus POS dengan Capacitor dan uji offline di tablet Android nyata (termasuk apakah IndexedDB WebView cukup, atau pindah ke SQLite).
 3. Admin dashboard (user/role, menu, laporan) + approval supervisor.
+
+
+> Pembaruan kas/bank: setor tunai, penarikan owner, batas nominal cash, impor mutasi CSV, dan pencocokan QRIS per transaksi sudah ada (lihat `docs/cashflow.md`). Stasiun dapur dapat dikelola dari admin (`docs/admin.md`).

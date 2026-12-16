@@ -1,0 +1,53 @@
+/* E2E impor mutasi bank CSV di admin. API (:3000) + admin (:5175), DB segar. */
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const ADMIN = process.env.ADMIN_URL || 'http://localhost:5175';
+const API = process.env.API_URL || 'http://localhost:3000/api/v1';
+(async () => {
+  let step = 0; const log = (m) => console.log(`✓ ${++step}. ${m}`);
+  const lg = await (await fetch(`${API}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'owner', password: 'owner123', deviceId: '22222222-2222-4222-8222-222222222222', deviceName: 'e2e', deviceKind: 'ADMIN' }) })).json();
+  const tok = lg.data.accessToken; const H = { 'content-type': 'application/json', authorization: `Bearer ${tok}` };
+  assert.ok((await fetch(`${API}/bank/accounts`, { method: 'POST', headers: H, body: JSON.stringify({ name: 'BCA Operasional', openingBalance: 1000000, openingDate: '2020-01-01' }) })).ok);
+  const d = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10).split('-').reverse().join('/');
+  const csv = `Tanggal;Keterangan;Debit;Kredit\n${d};QRIS NOBU 8821;;1.250.000,00\n${d};TRF DARI BUDI;;300.000,00\n${d};BIAYA ADM;6.500,00;\n`;
+  fs.writeFileSync('/tmp/mutasi.csv', csv);
+  const browser = await chromium.launch();
+  try {
+    const page = await (await browser.newContext({ viewport: { width: 1280, height: 1000 } })).newPage();
+    page.on('pageerror', (e) => console.error('PAGEERROR', e));
+    await page.goto(ADMIN);
+    await page.getByPlaceholder('Username').fill('owner'); await page.getByPlaceholder('Password').fill('owner123');
+    await page.getByRole('button', { name: 'Masuk', exact: true }).click();
+    await page.getByRole('tab', { name: 'Kas & Bank', exact: true }).click();
+    await page.getByLabel('Rekening impor').selectOption({ label: 'BCA Operasional' });
+    await page.getByLabel('Berkas CSV mutasi').setInputFiles('/tmp/mutasi.csv');
+    await page.getByLabel('Kolom Tanggal').selectOption({ label: '1. Tanggal' });
+    await page.getByLabel('Kolom Keterangan', { exact: true }).selectOption({ label: '2. Keterangan' });
+    await page.getByLabel('Mode nominal').selectOption('split');
+    await page.getByLabel('Kolom Debit (keluar)').selectOption({ label: '3. Debit' });
+    await page.getByLabel('Kolom Kredit (masuk)').selectOption({ label: '4. Kredit' });
+    await page.getByText('3 baris terbaca').waitFor();
+    log('CSV titik-koma terbaca 3 baris (format Indonesia)');
+    await page.getByRole('button', { name: 'Periksa (pratinjau)' }).click();
+    await page.getByLabel('Jenis baris 1').waitFor();
+    assert.equal(await page.getByLabel('Jenis baris 1').inputValue(), 'QRIS_SETTLEMENT');
+    assert.equal(await page.getByLabel('Jenis baris 3').inputValue(), 'BANK_FEE');
+    log('pratinjau mengusulkan QRIS masuk dan biaya bank');
+    await page.getByRole('button', { name: /^Impor 3 baris baru/ }).click();
+    await page.getByText(/3 baris diimpor/).waitFor();
+    const acc = (await (await fetch(`${API}/bank/accounts`, { headers: H })).json()).data[0];
+    assert.equal(acc.bookBalance, 1000000 + 1250000 + 300000 - 6500);
+    log('3 baris diimpor; saldo buku Rp2.543.500');
+    await page.getByLabel('Berkas CSV mutasi').setInputFiles('/tmp/mutasi.csv');
+    await page.getByLabel('Kolom Tanggal').selectOption({ label: '1. Tanggal' });
+    await page.getByLabel('Kolom Keterangan', { exact: true }).selectOption({ label: '2. Keterangan' });
+    await page.getByLabel('Mode nominal').selectOption('split');
+    await page.getByLabel('Kolom Debit (keluar)').selectOption({ label: '3. Debit' });
+    await page.getByLabel('Kolom Kredit (masuk)').selectOption({ label: '4. Kredit' });
+    await page.getByRole('button', { name: 'Periksa (pratinjau)' }).click();
+    await page.getByText('Sudah pernah diimpor (dilewati)').first().waitFor();
+    assert.equal(await page.getByRole('button', { name: /^Impor 0 baris baru/ }).count(), 1);
+    log('impor ulang berkas yang sama: semua dilewati');
+  } finally { await browser.close(); }
+})().catch((e) => { console.error('GAGAL', e); process.exit(1); });

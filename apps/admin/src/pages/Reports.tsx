@@ -8,7 +8,7 @@ interface Rep { range?: { from: string; to: string }; rows?: Row[]; totals?: Row
 
 const TABS = [
   ['dashboard', 'Ringkasan'], ['sales', 'Penjualan'], ['products', 'Produk'], ['payments', 'Pembayaran'], ['cashiers', 'Kasir'],
-  ['voids', 'Batal & refund'], ['expenses', 'Pengeluaran'], ['payroll', 'Gaji'], ['shifts', 'Shift'], ['cashflow', 'Arus kas laci'], ['bank', 'Rekening'], ['consignment', 'Titipan'], ['purchasing', 'Pembelian'], ['inventory', 'Stok'],
+  ['voids', 'Batal & refund'], ['expenses', 'Pengeluaran'], ['payroll', 'Gaji'], ['shifts', 'Shift'], ['cashflow', 'Arus kas laci'], ['bank', 'Rekening'], ['qrismatch', 'Cocok QRIS'], ['consignment', 'Titipan'], ['purchasing', 'Pembelian'], ['inventory', 'Stok'],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -74,7 +74,7 @@ export function Reports() {
   return (
     <div className="card p-4"><h2 className="mb-3 text-xl font-bold">Laporan</h2>
       <div className="mb-3 flex flex-wrap gap-2" role="tablist">
-        {TABS.filter(([k]) => (k !== 'payroll' || can('hr.view')) && (k !== 'bank' || can('bank.view'))).map(([k, label]) => <button key={k} role="tab" aria-selected={tab === k} className={`btn !min-h-10 text-sm ${tab === k ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab(k)}>{label}</button>)}
+        {TABS.filter(([k]) => (k !== 'payroll' || can('hr.view')) && ((k !== 'bank' && k !== 'qrismatch') || can('bank.view'))).map(([k, label]) => <button key={k} role="tab" aria-selected={tab === k} className={`btn !min-h-10 text-sm ${tab === k ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab(k)}>{label}</button>)}
       </div>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
         {tab !== 'dashboard' && <><label htmlFor="rp-from">Dari</label><input id="rp-from" type="date" className="inp" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} /></>}
@@ -131,6 +131,15 @@ export function Reports() {
           </>}
           {tab === 'cashflow' && <CashFlow d={data} />}
           {tab === 'bank' && <BankReport d={data} />}
+          {tab === 'qrismatch' && <>
+            {data.totals != null && <div className="mb-3 grid grid-cols-3 gap-2">
+              <Stat label="Cocok dengan mutasi bank" value={rp((data.totals as Row).matchedAmount)} sub={`${(data.totals as Row).matched} transaksi`} />
+              <Stat label="Belum masuk rekening" value={rp((data.totals as Row).unmatchedPosAmount)} sub={`${(data.totals as Row).unmatchedPos} transaksi, perlu dicek`} />
+              <Stat label="Masuk rekening tanpa pembayaran" value={rp((data.totals as Row).bankOnlyAmount)} sub={`${(data.totals as Row).bankOnly} mutasi`} />
+            </div>}
+            <Table rows={rows} cols={[['status', 'Status'], ['date', 'Tgl bayar'], ['label', 'Transaksi'], ['amount', 'Nilai', rp], ['reference', 'Referensi'], ['bankDate', 'Tgl bank'], ['bankDescription', 'Mutasi bank'], ['by', 'Cara cocok']]} />
+            <p className="mt-2 text-xs text-slate-500">{data.note}</p>
+          </>}
           {tab === 'consignment' && <>
             <Table rows={rows} foot={data.totals} cols={[['vendor', 'Penitip'], ['opening', 'Saldo awal', rp], ['received', 'QRIS diterima', rp], ['paid', 'Tunai dibayar', rp], ['closing', 'Saldo akhir (utang)', rp]]} />
             <h3 className="mb-1 mt-4 font-semibold">Rincian catatan</h3>

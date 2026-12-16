@@ -1,6 +1,6 @@
 import { PdfCol, PdfRow, PdfSection, PdfSpec } from './reports.pdf';
 
-export const REPORT_PDF_TYPES = ['dashboard', 'sales', 'products', 'payments', 'cashiers', 'voids', 'expenses', 'payroll', 'shifts', 'cashflow', 'bank', 'consignment', 'purchasing', 'inventory'] as const;
+export const REPORT_PDF_TYPES = ['dashboard', 'sales', 'products', 'payments', 'cashiers', 'voids', 'expenses', 'payroll', 'shifts', 'cashflow', 'bank', 'qrismatch', 'consignment', 'purchasing', 'inventory'] as const;
 export type ReportPdfType = (typeof REPORT_PDF_TYPES)[number];
 
 export interface SpecMeta { storeName: string; tz: string; generatedAt: string; generatedBy: string }
@@ -111,6 +111,16 @@ export function buildReportSpec(type: ReportPdfType, d: Data, meta: SpecMeta, op
       sections.push({ title: 'Saldo per penitip', cols: [t('vendor', 'Penitip', 2), m('opening', 'Saldo awal'), m('received', 'QRIS diterima'), m('paid', 'Tunai dibayar'), m('closing', 'Saldo akhir (utang)')], rows: rows(d.rows), totals: obj(d.totals) });
       sections.push({ title: 'Rincian catatan', cols: [dc('date', 'Tanggal'), t('vendor', 'Penitip', 1.6), t('kind', 'Jenis'), m('amount', 'Nilai'), t('reference', 'Bukti QRIS', 1.6), t('note', 'Catatan', 2), t('recordedBy', 'Pencatat')], rows: rows(d.entries).map((r) => ({ ...r, kind: r.kind === 'QRIS_RECEIVED' ? 'QRIS diterima' : 'Tunai dibayar' })) });
       if (d.note) notes.push(String(d.note));
+      break;
+    }
+    case 'qrismatch': {
+      title = 'Rekonsiliasi QRIS per Transaksi';
+      const tt = obj(d.totals);
+      sections.push({ title: 'Ringkasan', cols: [t('label', 'Keterangan', 3), i('count', 'Jumlah'), m('amount', 'Nilai')], rows: [
+        { label: 'Cocok dengan mutasi bank', count: tt.matched, amount: tt.matchedAmount }, { label: 'Pembayaran belum masuk rekening', count: tt.unmatchedPos, amount: tt.unmatchedPosAmount }, { label: 'Masuk rekening tanpa pembayaran/titipan', count: tt.bankOnly, amount: tt.bankOnlyAmount }] });
+      sections.push({ title: 'Rincian', cols: [t('status', 'Status', 1.8), dc('date', 'Tgl bayar'), t('label', 'Transaksi', 1.6), m('amount', 'Nilai'), t('reference', 'Referensi'), dc('bankDate', 'Tgl bank'), t('bankDescription', 'Mutasi bank', 2.2), t('by', 'Cara cocok')], rows: rows(d.rows) });
+      if (d.note) notes.push(String(d.note));
+      notes.push('Memuat data keuangan; batasi penyebarannya.');
       break;
     }
     case 'bank': {
