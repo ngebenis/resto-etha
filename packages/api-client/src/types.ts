@@ -26,6 +26,8 @@ export interface DiningTable {
   layoutVersion: number;
   activeOrderId: string | null;
   activeOrderTotal: number | null;
+  /** Jumlah order aktif di meja ini (>1 jika tagihan dipisah). */
+  activeOrderCount?: number;
 }
 export interface Layout {
   revision: number;

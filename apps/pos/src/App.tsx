@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import type { DiningTable } from '@resto/api-client';
-import { ApiError } from './lib/api';
+import { formatRupiah } from '@resto/shared';
+import { api, ApiError } from './lib/api';
 import { openTable as openTableData } from './offline/data';
 import { startSyncLoop, useSync, flush } from './offline/sync';
 import { SyncBadge, SyncModal } from './screens/Sync';
 import { useRealtime } from './lib/realtime';
 import { useApp } from './lib/store';
-import { ConnBadge, Toast } from './lib/ui';
+import { ConnBadge, Modal, Toast } from './lib/ui';
 import { Floor } from './screens/Floor';
 import { History } from './screens/History';
 import { Login } from './screens/Login';
@@ -21,6 +22,12 @@ import { ShiftModal, useShift } from './screens/Shift';
 export default function App() {
   const { me, booting, boot, logout, fail, can } = useApp();
   const [orderId, setOrderId] = useState<string | null>(null);
+  const [choose, setChoose] = useState<DiningTable | null>(null);
+  const [chooseList, setChooseList] = useState<{ id: string; orderNo: string; status: string; total: number; tableNumber: number | null }[]>([]);
+  useEffect(() => {
+    if (!choose) return;
+    api.get<typeof chooseList>('/orders').then((l) => setChooseList(l.filter((o) => o.tableNumber === choose.tableNumber))).catch(fail);
+  }, [choose, fail]);
   const [shiftOpen, setShiftOpen] = useState(false);
   const [history, setHistory] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
@@ -44,6 +51,7 @@ export default function App() {
         if (!can('order.create')) return fail(new Error('Anda tidak punya izin membuat order'));
         return setOrderId(await openTableData(t));
       }
+      if ((t.activeOrderCount ?? 0) > 1) return setChoose(t);
       if (t.activeOrderId) setOrderId(t.activeOrderId);
     } catch (e) {
       // Tablet lain baru saja membuka meja ini: langsung buka order yang sudah ada.
@@ -76,7 +84,7 @@ export default function App() {
         <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => { if (pending > 0 && !confirm(`Ada ${pending} perubahan offline yang belum tersinkron. Perubahan tetap tersimpan di perangkat dan terkirim saat Anda masuk lagi. Keluar sekarang?`)) return; void logout(); }}>Keluar</button>
       </header>
       <main className="min-h-0 flex-1">
-        {orderId ? <OrderScreen orderId={orderId} onBack={() => setOrderId(null)} /> : history ? <History onOpen={setOrderId} onBack={() => setHistory(false)} /> : <Floor onOpenTable={openTable} />}
+        {orderId ? <OrderScreen orderId={orderId} onBack={() => setOrderId(null)} onSwitch={setOrderId} /> : history ? <History onOpen={setOrderId} onBack={() => setHistory(false)} /> : <Floor onOpenTable={openTable} />}
       </main>
       {shiftOpen && shift !== undefined && <ShiftModal shift={shift} onClose={() => setShiftOpen(false)} onChanged={reload} />}
       {expOpen && <ExpensesModal onClose={() => { setExpOpen(false); void reload(); }} />}
@@ -86,6 +94,17 @@ export default function App() {
       {printersOpen && <PrintersModal onClose={() => setPrintersOpen(false)} />}
       {syncOpen && <SyncModal onClose={() => setSyncOpen(false)} />}
       <Toast />
+      {choose && (
+        <Modal title={`Meja ${choose.tableNumber}: pilih tagihan`} onClose={() => { setChoose(null); setChooseList([]); }}>
+          <div className="space-y-2">
+            {chooseList.map((o) => (
+              <button key={o.id} className="btn btn-ghost w-full justify-between" onClick={() => { setOrderId(o.id); setChoose(null); setChooseList([]); }}>
+                <span>#{o.orderNo} · {o.status === 'OPEN' ? 'Terbuka' : 'Menunggu pembayaran'}</span><strong>{formatRupiah(o.total)}</strong>
+              </button>
+            ))}
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

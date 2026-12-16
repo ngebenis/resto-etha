@@ -9,7 +9,8 @@ import { badRequest, conflict, forbidden, notFound } from '../../common/errors';
 import { EventsGateway } from '../../common/events.gateway';
 import { Actor, CurrentActor, hasPerm, RequirePermissions } from '../../common/request-context';
 import { DbService } from '../../db/db.service';
-import { loadOrder, recalcOrder } from './order.queries';
+import { loadOrder, recalcOrder, syncTableStatus } from './order.queries';
+import { MergeDto, SplitDto, SplitMergeService } from './split-merge.service';
 
 export class OpenOrderDto {
   @IsUUID() id!: string;
@@ -294,6 +295,8 @@ export class OrdersService {
       const o = await this.lockOrder(c, a, id);
       if (!['OPEN', 'WAITING_PAYMENT'].includes(o.status)) throw conflict('ORDER_NOT_ACTIVE', 'Order sudah selesai');
       if (o.table_id === toTableId) return;
+      const rel = (await c.query(`SELECT 1 FROM orders WHERE (split_from_order_id=$1 OR id=(SELECT split_from_order_id FROM orders WHERE id=$1)) AND status IN ('OPEN','WAITING_PAYMENT')`, [id])).rowCount;
+      if (rel) throw conflict('SPLIT_GROUP_MOVE', 'Tagihan ini dipisah dari/ke order lain di meja yang sama; gabungkan dulu sebelum pindah meja');
       const ids = [o.table_id, toTableId].filter(Boolean).sort(); // urutan lock konsisten, hindari deadlock
       await c.query('SELECT 1 FROM dining_tables WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [ids]);
       const to = (await c.query<{ status: string }>('SELECT status FROM dining_tables WHERE id=$1 AND store_id=$2', [toTableId, a.storeId])).rows[0];
@@ -325,10 +328,10 @@ export class OrdersService {
       const t = await recalcOrder(c, id, a.storeId);
       if (t.total <= 0) throw conflict('EMPTY_ORDER', 'Tidak ada tagihan untuk dibayar');
       await c.query(`UPDATE orders SET status='WAITING_PAYMENT' WHERE id=$1`, [id]);
-      if (o.table_id) await c.query(`UPDATE dining_tables SET status='WAITING_PAYMENT', updated_at=now() WHERE id=$1`, [o.table_id]);
+      const tStatus = await syncTableStatus(c, o.table_id);
       await this.orderEvent(c, a, id, 'CHECKOUT', { total: t.total });
       await this.audit.log(a, a.storeId, 'order.checkout', 'order', id, { total: t.total }, c);
-      if (o.table_id) events.push({ type: WS_EVENTS.TABLE_STATUS_CHANGED, entityId: o.table_id, payload: { tableId: o.table_id, status: 'WAITING_PAYMENT', orderId: id } });
+      if (o.table_id) events.push({ type: WS_EVENTS.TABLE_STATUS_CHANGED, entityId: o.table_id, payload: { tableId: o.table_id, status: tStatus, orderId: id } });
       events.push({ type: WS_EVENTS.ORDER_UPDATED, entityId: id, payload: { orderId: id } });
     });
     this.flush(a.storeId, events);
@@ -344,7 +347,7 @@ export class OrdersService {
       const pend = (await c.query(`SELECT 1 FROM payments WHERE order_id=$1 AND status='PENDING_VERIFICATION'`, [id])).rowCount;
       if (pend) throw conflict('PAYMENT_PENDING', 'Ada pembayaran QRIS yang menunggu verifikasi');
       await c.query(`UPDATE orders SET status='OPEN', version=version+1, updated_at=now() WHERE id=$1`, [id]);
-      if (o.table_id) await c.query(`UPDATE dining_tables SET status='OCCUPIED', updated_at=now() WHERE id=$1`, [o.table_id]);
+      await syncTableStatus(c, o.table_id);
       await this.orderEvent(c, a, id, 'REOPENED');
       await this.audit.log(a, a.storeId, 'order.reopened', 'order', id, {}, c);
       if (o.table_id) events.push({ type: WS_EVENTS.TABLE_STATUS_CHANGED, entityId: o.table_id, payload: { tableId: o.table_id, status: 'OCCUPIED', orderId: id } });
@@ -369,10 +372,10 @@ export class OrdersService {
       await c.query(`UPDATE order_items SET status='CANCELLED', cancel_reason=$2, cancelled_by=$3, cancelled_at=now() WHERE order_id=$1 AND status <> 'CANCELLED'`, [id, reason, a.id]);
       await c.query(`UPDATE orders SET status='CANCELLED', closed_at=now(), version=version+1, updated_at=now() WHERE id=$1`, [id]);
       await recalcOrder(c, id, a.storeId);
-      if (o.table_id) await c.query(`UPDATE dining_tables SET status='EMPTY', updated_at=now() WHERE id=$1`, [o.table_id]);
+      const tStatus = await syncTableStatus(c, o.table_id);
       await this.orderEvent(c, a, id, 'ORDER_CANCELLED', { reason });
       await this.audit.log(a, a.storeId, 'order.cancelled', 'order', id, { reason }, c);
-      if (o.table_id) events.push({ type: WS_EVENTS.TABLE_STATUS_CHANGED, entityId: o.table_id, payload: { tableId: o.table_id, status: 'EMPTY' } });
+      if (o.table_id) events.push({ type: WS_EVENTS.TABLE_STATUS_CHANGED, entityId: o.table_id, payload: { tableId: o.table_id, status: tStatus } });
       events.push({ type: WS_EVENTS.ORDER_CLOSED, entityId: id, payload: { orderId: id, status: 'CANCELLED' } });
     });
     this.flush(a.storeId, events);
@@ -383,7 +386,12 @@ export class OrdersService {
 @ApiTags('orders')
 @Controller('orders')
 export class OrdersController {
-  constructor(private readonly svc: OrdersService) {}
+  constructor(private readonly svc: OrdersService, private readonly sm: SplitMergeService) {}
+
+  @Post(':id/split') @HttpCode(200) @RequirePermissions('order.split_merge')
+  split(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SplitDto) { return this.sm.split(a, id, dto); }
+  @Post(':id/merge') @HttpCode(200) @RequirePermissions('order.split_merge')
+  merge(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: MergeDto) { return this.sm.merge(a, id, dto); }
 
   @Get() @RequirePermissions('table.view')
   list(@CurrentActor() a: Actor, @Query('status') status?: string) { return this.svc.list(a, status); }
@@ -422,5 +430,5 @@ export class OrdersController {
   cancel(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ReasonDto) { return this.svc.cancelOrder(a, id, dto.reason); }
 }
 
-@Module({ controllers: [OrdersController], providers: [OrdersService], exports: [OrdersService] })
+@Module({ controllers: [OrdersController], providers: [OrdersService, SplitMergeService], exports: [OrdersService] })
 export class OrdersModule {}

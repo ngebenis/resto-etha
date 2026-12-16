@@ -8,6 +8,18 @@ export async function loadChargeRules(q: Queryable, storeId: string): Promise<Ch
   return rows as ChargeRule[];
 }
 
+/** Status meja mengikuti SEMUA order aktif di meja itu (split bill: beberapa order per meja). Meja DISABLED tidak diubah. */
+export async function syncTableStatus(c: PoolClient, tableId: string | null): Promise<string | null> {
+  if (!tableId) return null;
+  const r = (await c.query<{ s: string }>(
+    `UPDATE dining_tables t SET status = CASE
+         WHEN EXISTS (SELECT 1 FROM orders o WHERE o.table_id=t.id AND o.status='OPEN') THEN 'OCCUPIED'
+         WHEN EXISTS (SELECT 1 FROM orders o WHERE o.table_id=t.id AND o.status='WAITING_PAYMENT') THEN 'WAITING_PAYMENT'
+         ELSE 'EMPTY' END, updated_at = now()
+      WHERE t.id=$1 AND t.status <> 'DISABLED' RETURNING t.status AS s`, [tableId])).rows[0];
+  return r?.s ?? null;
+}
+
 /** Hitung ulang subtotal & charge (hanya untuk order OPEN / saat checkout). */
 export async function recalcOrder(c: PoolClient, orderId: string, storeId: string) {
   const o = (await c.query<{ discount: number }>('SELECT discount FROM orders WHERE id=$1', [orderId])).rows[0];

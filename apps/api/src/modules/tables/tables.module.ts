@@ -39,9 +39,10 @@ const TABLE_SQL = `
   SELECT t.id, t.table_number AS "tableNumber", t.name, t.area_id AS "areaId", t.capacity, t.shape,
          t.position_x AS "positionX", t.position_y AS "positionY", t.width, t.height, t.status,
          t.layout_version AS "layoutVersion",
-         o.id AS "activeOrderId", o.total AS "activeOrderTotal"
+         ao.id AS "activeOrderId", COALESCE(ao.total_all, NULL) AS "activeOrderTotal", COALESCE(ao.n, 0)::int AS "activeOrderCount"
     FROM dining_tables t
-    LEFT JOIN orders o ON o.table_id = t.id AND o.status IN ('OPEN','WAITING_PAYMENT')
+    LEFT JOIN LATERAL (SELECT (array_agg(o.id ORDER BY o.created_at, o.id))[1] AS id, sum(o.total) AS total_all, count(*) AS n
+                         FROM orders o WHERE o.table_id = t.id AND o.status IN ('OPEN','WAITING_PAYMENT')) ao ON ao.n > 0
    WHERE t.store_id = $1`;
 
 @Injectable()

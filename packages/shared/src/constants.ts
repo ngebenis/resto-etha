@@ -4,7 +4,7 @@ export type TableStatus = (typeof TABLE_STATUS)[number];
 export const TABLE_SHAPE = ['ROUND', 'SQUARE', 'RECT'] as const;
 export type TableShape = (typeof TABLE_SHAPE)[number];
 
-export const ORDER_STATUS = ['OPEN', 'WAITING_PAYMENT', 'PAID', 'CANCELLED'] as const;
+export const ORDER_STATUS = ['OPEN', 'WAITING_PAYMENT', 'PAID', 'CANCELLED', 'MERGED'] as const;
 export type OrderStatus = (typeof ORDER_STATUS)[number];
 
 export const ITEM_STATUS = ['DRAFT', 'NEW', 'PREPARING', 'READY', 'SERVED', 'CANCELLED'] as const;
@@ -33,6 +33,7 @@ export const PERMISSIONS = [
   'order.cancel_item',
   'order.discount',
   'order.move_table',
+  'order.split_merge',
   'order.refund',
   'kitchen.view',
   'kitchen.update',

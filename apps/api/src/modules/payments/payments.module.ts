@@ -8,6 +8,7 @@ import { badRequest, conflict, forbidden, notFound } from '../../common/errors';
 import { EventsGateway } from '../../common/events.gateway';
 import { Actor, CurrentActor, hasPerm, RequirePermissions } from '../../common/request-context';
 import { cashTotals } from '../../common/cash';
+import { syncTableStatus } from '../orders/order.queries';
 import { DbService } from '../../db/db.service';
 
 class CreatePaymentDto {
@@ -93,8 +94,8 @@ export class PaymentsService {
   private async closeOrder(c: PoolClient, a: Actor, orderId: string, tableId: string | null, events: Pending[]) {
     await c.query(`UPDATE orders SET status='PAID', closed_at=now(), version=version+1, updated_at=now() WHERE id=$1`, [orderId]);
     if (tableId) {
-      await c.query(`UPDATE dining_tables SET status='EMPTY', updated_at=now() WHERE id=$1`, [tableId]);
-      events.push({ type: WS_EVENTS.TABLE_STATUS_CHANGED, entityId: tableId, payload: { tableId, status: 'EMPTY' } });
+      const status = await syncTableStatus(c, tableId); // EMPTY hanya bila tidak ada tagihan lain (split bill) di meja itu
+      events.push({ type: WS_EVENTS.TABLE_STATUS_CHANGED, entityId: tableId, payload: { tableId, status } });
     }
     // Item yang sudah selesai disajikan tidak ditarik; item belum selesai di dapur dibiarkan (kitchen tetap melihat).
     await c.query(`INSERT INTO order_events(order_id, event_type, actor_user_id, device_id, payload) VALUES ($1,'PAID',$2,$3,'{}')`, [orderId, a.id, a.deviceId]);

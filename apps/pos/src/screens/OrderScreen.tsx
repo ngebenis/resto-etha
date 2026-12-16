@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Catalog, DiningTable, Order, OrderItem } from '@resto/api-client';
 import { formatRupiah } from '@resto/shared';
-import { api, ApiError } from '../lib/api';
+import { api, ApiError, uuid } from '../lib/api';
 import * as data from '../offline/data';
 import { useApp } from '../lib/store';
 import { Modal, TextPrompt } from '../lib/ui';
@@ -11,7 +11,7 @@ import { RefundModal } from './Refund';
 
 const KITCHEN: Record<string, string> = { NEW: 'Baru di dapur', PREPARING: 'Dimasak', READY: 'Siap saji', SERVED: 'Disajikan', CANCELLED: 'Dibatalkan' };
 
-export function OrderScreen({ orderId, onBack }: { orderId: string; onBack: () => void }) {
+export function OrderScreen({ orderId, onBack, onSwitch }: { orderId: string; onBack: () => void; onSwitch?: (id: string) => void }) {
   const { fail, notify, can, tick } = useApp();
   const [order, setOrder] = useState<Order | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -19,7 +19,7 @@ export function OrderScreen({ orderId, onBack }: { orderId: string; onBack: () =
   const [busy, setBusy] = useState(false);
   const [offlineView, setOfflineView] = useState(false);
   const [catStale, setCatStale] = useState(false);
-  const [modal, setModal] = useState<null | 'pay' | 'move' | 'cancel' | 'refund' | 'reprint' | { cancelItem: OrderItem } | { note: OrderItem }>(null);
+  const [modal, setModal] = useState<null | 'pay' | 'move' | 'split' | 'merge' | 'cancel' | 'refund' | 'reprint' | { cancelItem: OrderItem } | { note: OrderItem }>(null);
 
   const load = useCallback(async () => {
     try { const r = await data.loadOrder(orderId); setOrder(r.order); setOfflineView(r.offline); } catch (e) { fail(e); }
@@ -28,6 +28,12 @@ export function OrderScreen({ orderId, onBack }: { orderId: string; onBack: () =
   useEffect(() => {
     data.loadCatalog().then(({ catalog: c, stale }) => { setCatalog(c); setCatStale(stale); setCat((cur) => cur ?? c.categories[0]?.id ?? null); }).catch(fail);
   }, [fail, tick]);
+  const [siblings, setSiblings] = useState<ActiveOrder[]>([]);
+  const tableNo = order?.tableNumber ?? null; const ver = order?.version;
+  useEffect(() => {
+    if (tableNo == null) { setSiblings([]); return; }
+    api.get<ActiveOrder[]>('/orders').then((l) => setSiblings(l.filter((o) => o.tableNumber === tableNo && o.id !== orderId))).catch(() => setSiblings([]));
+  }, [tableNo, orderId, ver, tick]);
   const offline = useApp((s) => s.conn) === 'offline' || data.isOffline();
   const needOnline = offline ? 'Butuh koneksi ke server' : '';
 
@@ -59,6 +65,10 @@ export function OrderScreen({ orderId, onBack }: { orderId: string; onBack: () =
           <h2 className="text-xl font-bold">Meja {order.tableNumber ?? 'Takeaway'} <span className="text-base font-normal text-slate-500">#{order.orderNo}</span></h2>
           <StatusBadge status={order.status} />
         </div>
+        {siblings.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 text-sm"><span className="text-slate-600">Tagihan lain di meja ini:</span>
+            {siblings.map((s) => <button key={s.id} className="btn btn-ghost !min-h-9 !px-3" onClick={() => onSwitch?.(s.id)}>#{s.orderNo} · {formatRupiah(s.total)}</button>)}</div>
+        )}
         {(offline || catStale) && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">Mode offline: order tersimpan di perangkat dan dikirim otomatis saat tersambung. Kirim ke dapur, pembayaran, pindah meja, dan pembatalan butuh koneksi.{catStale && ' Menu dari penyimpanan perangkat.'}</p>}
         {!offline && order.local && <p className="rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-900">Menyinkronkan perubahan ke server…</p>}
         <div className="flex gap-2 overflow-x-auto pb-1">
@@ -142,6 +152,8 @@ export function OrderScreen({ orderId, onBack }: { orderId: string; onBack: () =
               </button>
               <div className="grid grid-cols-2 gap-2">
                 {can('order.move_table') && <button className="btn btn-ghost" disabled={offline} title={needOnline} onClick={() => setModal('move')}>⇄ Pindah meja</button>}
+                {can('order.split_merge') && <button className="btn btn-ghost" disabled={offline || offlineView || !!order.local || live.length < 2} title={needOnline || (live.length < 2 ? 'Butuh minimal 2 item' : '')} onClick={() => setModal('split')}>✂ Pisah tagihan</button>}
+                {can('order.split_merge') && <button className="btn btn-ghost" disabled={offline || offlineView || !!order.local} title={needOnline} onClick={() => setModal('merge')}>⊕ Gabung tagihan</button>}
                 <button className="btn btn-ghost text-red-700" disabled={offline || offlineView} title={needOnline} onClick={() => setModal('cancel')}>Batalkan order</button>
               </div>
             </>
@@ -174,6 +186,8 @@ export function OrderScreen({ orderId, onBack }: { orderId: string; onBack: () =
           onSubmit={async (reason) => { try { await api.post('/print-jobs/receipt', { orderId, reason }); notify('Struk salinan dikirim ke printer'); setModal(null); } catch (e) { fail(e); } }} />
       )}
       {modal === 'refund' && <RefundModal order={order} onClose={() => setModal(null)} onDone={() => { setModal(null); void load(); }} />}
+      {modal === 'split' && <SplitModal order={order} onClose={() => setModal(null)} onDone={(n) => { setModal(null); notify(`Tagihan baru #${n} dibuat di meja yang sama`); void load(); }} />}
+      {modal === 'merge' && <MergeModal order={order} onClose={() => setModal(null)} onDone={() => { setModal(null); notify('Tagihan digabung'); void load(); }} />}
       {modal === 'move' && <MoveModal orderId={orderId} onClose={() => setModal(null)} onMoved={() => { setModal(null); void load(); }} />}
       {modal === 'cancel' && (
         <TextPrompt title="Batalkan seluruh order?" label="Alasan pembatalan" confirmText="Ya, batalkan order" onClose={() => setModal(null)}
@@ -194,9 +208,64 @@ export function OrderScreen({ orderId, onBack }: { orderId: string; onBack: () =
 const Row = ({ l, v }: { l: string; v: number }) => <div className="flex justify-between"><span>{l}</span><span>{formatRupiah(v)}</span></div>;
 
 function StatusBadge({ status }: { status: Order['status'] }) {
-  const map = { OPEN: ['Terbuka', 'bg-amber-100 text-amber-900'], WAITING_PAYMENT: ['Menunggu pembayaran', 'bg-sky-100 text-sky-900'], PAID: ['Lunas', 'bg-emerald-100 text-emerald-900'], CANCELLED: ['Dibatalkan', 'bg-slate-200'] } as const;
+  const map = { OPEN: ['Terbuka', 'bg-amber-100 text-amber-900'], WAITING_PAYMENT: ['Menunggu pembayaran', 'bg-sky-100 text-sky-900'], PAID: ['Lunas', 'bg-emerald-100 text-emerald-900'], CANCELLED: ['Dibatalkan', 'bg-slate-200'], MERGED: ['Digabung', 'bg-slate-200'] } as const;
   const [l, c] = map[status];
   return <span className={`rounded-full px-3 py-1 text-sm font-medium ${c}`}>{l}</span>;
+}
+
+interface ActiveOrder { id: string; orderNo: string; tableNumber: number | null; status: string; total: number }
+
+function SplitModal({ order, onClose, onDone }: { order: Order; onClose: () => void; onDone: (orderNo: string) => void }) {
+  const fail = useApp((s) => s.fail);
+  const live = order.items.filter((i) => i.status !== 'CANCELLED');
+  const [pick, setPick] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const moved = live.filter((i) => pick.has(i.id)).reduce((s, i) => s + i.lineTotal, 0);
+  const toggle = (id: string) => setPick((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const invalid = pick.size === 0 || pick.size >= live.length || order.discount > 0;
+  return (
+    <Modal title="Pisah tagihan per item" onClose={onClose}>
+      <p className="mb-2 text-sm text-slate-600">Centang item yang pindah ke tagihan baru (meja sama). Satu baris pindah utuh dengan jumlahnya.</p>
+      {order.discount > 0 && <p className="mb-2 rounded-lg bg-red-50 p-2 text-sm text-red-800">Order ini memiliki diskon; pisah tagihan belum diizinkan.</p>}
+      <ul className="mb-3 divide-y divide-slate-100">
+        {live.map((i) => (
+          <li key={i.id}><label className="flex min-h-12 cursor-pointer items-center gap-3 py-2">
+            <input type="checkbox" className="h-6 w-6" checked={pick.has(i.id)} onChange={() => toggle(i.id)} />
+            <span className="flex-1">{i.quantity}× {i.name}</span><span>{formatRupiah(i.lineTotal)}</span></label></li>
+        ))}
+      </ul>
+      <div className="mb-2 flex justify-between text-sm"><span>Pindah ke tagihan baru</span><strong>{formatRupiah(moved)}</strong></div>
+      <div className="mb-3 flex justify-between text-sm"><span>Tetap di tagihan ini</span><strong>{formatRupiah(order.subtotal - moved)}</strong></div>
+      {pick.size >= live.length && <p className="mb-2 text-sm text-amber-800">Sisakan minimal satu item di tagihan asal.</p>}
+      <button className="btn btn-primary w-full" disabled={invalid || busy} onClick={async () => {
+        setBusy(true);
+        try { const r = await api.post<{ created: Order }>(`/orders/${order.id}/split`, { newOrderId: uuid(), itemIds: [...pick] }); onDone(r.created.orderNo); }
+        catch (e) { fail(e); } finally { setBusy(false); }
+      }}>Pisahkan</button>
+    </Modal>
+  );
+}
+
+function MergeModal({ order, onClose, onDone }: { order: Order; onClose: () => void; onDone: () => void }) {
+  const fail = useApp((s) => s.fail);
+  const [list, setList] = useState<ActiveOrder[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.get<ActiveOrder[]>('/orders').then((l) => setList(l.filter((o) => o.id !== order.id && o.status === 'OPEN'))).catch(fail); }, [order.id, fail]);
+  return (
+    <Modal title="Gabung tagihan" onClose={onClose}>
+      <p className="mb-2 text-sm text-slate-600">Pilih tagihan terbuka yang digabungkan KE tagihan ini (#{order.orderNo}). Item pindah ke sini; tagihan yang dipilih ditutup sebagai “Digabung”.</p>
+      {list?.length === 0 && <p className="text-slate-500">Tidak ada tagihan terbuka lain.</p>}
+      <div className="space-y-2">
+        {list?.map((o) => (
+          <button key={o.id} disabled={busy} className="btn btn-ghost w-full justify-between" onClick={async () => {
+            if (!confirm(`Gabungkan #${o.orderNo} (meja ${o.tableNumber ?? 'takeaway'}, ${formatRupiah(o.total)}) ke #${order.orderNo}?`)) return;
+            setBusy(true);
+            try { await api.post(`/orders/${order.id}/merge`, { sourceOrderId: o.id }); onDone(); } catch (e) { fail(e); } finally { setBusy(false); }
+          }}><span>Meja {o.tableNumber ?? 'takeaway'} · #{o.orderNo}</span><strong>{formatRupiah(o.total)}</strong></button>
+        ))}
+      </div>
+    </Modal>
+  );
 }
 
 function MoveModal({ orderId, onClose, onMoved }: { orderId: string; onClose: () => void; onMoved: () => void }) {
