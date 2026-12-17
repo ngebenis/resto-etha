@@ -6,7 +6,7 @@ import { AppConfig } from '../config';
 const ALL = [...PERMISSIONS] as Permission[];
 const ROLE_DEFS: Record<string, { name: string; perms: Permission[] }> = {
   OWNER: { name: 'Owner', perms: ALL },
-  MANAGER: { name: 'Manager', perms: ALL.filter((p) => p !== 'role.manage') },
+  MANAGER: { name: 'Manager', perms: ALL.filter((p) => p !== 'role.manage' && p !== 'inventory.costing') },
   SUPERVISOR: {
     name: 'Supervisor',
     perms: ['table.view', 'menu.view', 'order.create', 'order.update', 'order.cancel_item', 'order.discount', 'order.move_table', 'order.split_merge', 'order.refund',

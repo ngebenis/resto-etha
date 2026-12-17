@@ -1,11 +1,12 @@
 import { Body, Controller, Get, HttpCode, Injectable, Module, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { PoolClient } from 'pg';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsNumber, IsOptional, IsString, IsUUID, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsString, IsUUID, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { AuditService } from '../../common/audit.service';
 import { badRequest, conflict, notFound } from '../../common/errors';
 import { Actor, CurrentActor, RequirePermissions } from '../../common/request-context';
 import { DbService } from '../../db/db.service';
-import { applyMovement, toBase } from './stock';
+import { applyMovement, stockValuation, toBase } from './stock';
 
 const Q3 = { maxDecimalPlaces: 3, allowNaN: false, allowInfinity: false } as const;
 
@@ -39,11 +40,16 @@ class AdjustDto {
   /** Selisih bertanda dalam satuan dasar: positif menambah, negatif mengurangi. */
   @Type(() => Number) @IsNumber(Q3) delta!: number;
   @IsString() @MinLength(3) @MaxLength(200) reason!: string;
+  /** Opsional, hanya berlaku bila delta positif: harga per satuan dasar (Rp). Kosong = harga belum diisi (tidak dihitung nol). */
+  @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 4, allowNaN: false, allowInfinity: false }) @Min(0) unitCost?: number;
 }
 class OpnameLineDto {
   @IsUUID() ingredientId!: string;
   @Type(() => Number) @IsNumber(Q3) @Min(0) countedQuantity!: number;
+  /** Opsional, hanya dipakai bila hitungan fisik lebih besar dari saldo: harga per satuan dasar (Rp). Tidak wajib. */
+  @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 4, allowNaN: false, allowInfinity: false }) @Min(0) unitCost?: number;
 }
+class CostingDto { @IsIn(['AVERAGE', 'FIFO']) method!: 'AVERAGE' | 'FIFO'; }
 class OpnameDto {
   @IsUUID() id!: string;
   @IsOptional() @IsString() @MaxLength(200) note?: string;
@@ -120,12 +126,37 @@ export class InventoryService {
   async adjust(a: Actor, dto: AdjustDto) {
     if (dto.delta === 0) throw badRequest('VALIDATION_ERROR', 'Selisih tidak boleh nol');
     const out = await this.db.tx(async (c) => {
-      const r = await applyMovement(c, { id: dto.id, storeId: a.storeId, ingredientId: dto.ingredientId, kind: 'ADJUSTMENT', delta: dto.delta, reason: dto.reason.trim(), by: a.id, approvedBy: a.id });
+      const r = await applyMovement(c, { id: dto.id, storeId: a.storeId, ingredientId: dto.ingredientId, kind: 'ADJUSTMENT', delta: dto.delta, unitCost: dto.delta > 0 ? (dto.unitCost ?? null) : null, reason: dto.reason.trim(), by: a.id, approvedBy: a.id });
       if (!r.duplicate) await this.audit.log(a, a.storeId, 'inventory.adjustment', 'ingredient', dto.ingredientId, { movementId: r.id, delta: dto.delta, reason: dto.reason }, c);
       return r;
     });
     return { movementId: out.id, balanceAfter: out.balanceAfter, duplicate: out.duplicate };
   }
+
+  async costing(a: Actor) {
+    const r = (await this.db.query<{ method: string; changedAt: string | null }>('SELECT costing_method AS method, costing_changed_at AS "changedAt" FROM stores WHERE id=$1', [a.storeId])).rows[0];
+    return { method: r.method, changedAt: r.changedAt };
+  }
+  /** Ganti metode valuasi. Hanya berlaku untuk pergerakan stok sesudahnya; snapshot biaya lama tidak diubah. */
+  async setCosting(a: Actor, dto: CostingDto) {
+    return this.db.tx(async (c) => {
+      const cur = (await c.query<{ m: string }>('SELECT costing_method AS m FROM stores WHERE id=$1 FOR UPDATE', [a.storeId])).rows[0].m;
+      if (cur === dto.method) return this.costingWith(c, a);
+      await c.query('UPDATE stores SET costing_method=$2, costing_changed_at=now() WHERE id=$1', [a.storeId, dto.method]);
+      await this.audit.log(a, a.storeId, 'inventory.costing_changed', 'store', a.storeId, { from: cur, to: dto.method }, c);
+      return this.costingWith(c, a);
+    });
+  }
+  private async costingWith(c: PoolClient, a: Actor) {
+    const r = (await c.query<{ method: string; changedAt: string | null }>('SELECT costing_method AS method, costing_changed_at AS "changedAt" FROM stores WHERE id=$1', [a.storeId])).rows[0];
+    return { method: r.method, changedAt: r.changedAt };
+  }
+
+  /**
+   * Nilai stok saat ini. Rata-rata bergerak = stok berharga x rata-rata; FIFO = jumlah sisa lapisan x harga lapisan.
+   * Stok tanpa harga TIDAK dihitung nol: dilaporkan terpisah (unknownQuantity) dan ditandai.
+   */
+  async valuation(a: Actor) { return stockValuation(this.db, a.storeId); }
 
   /** Stock opname / saldo awal: hitungan fisik menjadi saldo baru. Bahan tanpa riwayat → OPENING, selainnya OPNAME. */
   async opname(a: Actor, dto: OpnameDto) {
@@ -144,7 +175,7 @@ export class InventoryService {
         if (delta === 0) continue;
         const hasHistory = (await c.query('SELECT 1 FROM stock_movements WHERE ingredient_id=$1 LIMIT 1', [l.ingredientId])).rows[0];
         const kind = hasHistory ? 'OPNAME' : 'OPENING';
-        await applyMovement(c, { storeId: a.storeId, ingredientId: l.ingredientId, kind, delta, reason: kind === 'OPNAME' ? `Stock opname${dto.note ? `: ${dto.note}` : ''}` : (dto.note ?? null), refType: 'OPNAME', refId: dto.id, by: a.id, approvedBy: a.id });
+        await applyMovement(c, { storeId: a.storeId, ingredientId: l.ingredientId, kind, delta, unitCost: delta > 0 ? (l.unitCost ?? null) : null, reason: kind === 'OPNAME' ? `Stock opname${dto.note ? `: ${dto.note}` : ''}` : (dto.note ?? null), refType: 'OPNAME', refId: dto.id, by: a.id, approvedBy: a.id });
         changed.push({ ingredientId: l.ingredientId, before: cur, after: l.countedQuantity, kind });
       }
       await this.audit.log(a, a.storeId, 'inventory.opname', 'stock_opname', dto.id, { lines: dto.lines.length, changed }, c);
@@ -157,6 +188,12 @@ export class InventoryService {
 export class InventoryController {
   constructor(private readonly svc: InventoryService, private readonly db: DbService, private readonly audit: AuditService) {}
 
+  @Get('costing') @RequirePermissions('inventory.view')
+  costing(@CurrentActor() a: Actor) { return this.svc.costing(a); }
+  @Put('costing') @RequirePermissions('inventory.costing')
+  setCosting(@CurrentActor() a: Actor, @Body() dto: CostingDto) { return this.svc.setCosting(a, dto); }
+  @Get('valuation') @RequirePermissions('inventory.view')
+  valuation(@CurrentActor() a: Actor) { return this.svc.valuation(a); }
   @Get('units') @RequirePermissions('inventory.view')
   async units() { return (await this.db.query('SELECT code, name FROM units_of_measure ORDER BY code')).rows; }
 

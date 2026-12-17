@@ -1,6 +1,6 @@
 import { PdfCol, PdfRow, PdfSection, PdfSpec } from './reports.pdf';
 
-export const REPORT_PDF_TYPES = ['dashboard', 'sales', 'products', 'payments', 'cashiers', 'voids', 'expenses', 'payroll', 'shifts', 'cashflow', 'bank', 'qrismatch', 'consignment', 'purchasing', 'inventory'] as const;
+export const REPORT_PDF_TYPES = ['dashboard', 'sales', 'products', 'payments', 'cashiers', 'voids', 'expenses', 'payroll', 'shifts', 'cashflow', 'bank', 'qrismatch', 'consignment', 'purchasing', 'inventory', 'cogs'] as const;
 export type ReportPdfType = (typeof REPORT_PDF_TYPES)[number];
 
 export interface SpecMeta { storeName: string; tz: string; generatedAt: string; generatedBy: string }
@@ -138,6 +138,18 @@ export function buildReportSpec(type: ReportPdfType, d: Data, meta: SpecMeta, op
       sections.push({ cols: [t('supplier', 'Supplier', 2.4), i('orders', 'PO'), i('cancelled', 'Batal'), m('ordered', 'Dipesan'), m('received', 'Diterima')], rows: rows(d.rows), totals: obj(d.totals) });
       if (d.note) notes.push(String(d.note));
       break;
+    case 'cogs': {
+      title = 'Laporan HPP Bahan & Nilai Stok';
+      notes.length = 0; notes.push('Penjualan bersih mengikuti laporan produk (menurut tanggal order dibayar). Nilai stok adalah posisi saat laporan dibuat.');
+      const prow = rows(d.rows).map((x) => ({ ...x, pct: x.marginPct === null || x.marginPct === undefined ? '-' : `${String(x.marginPct).replace('.', ',')}%`, status: x.complete ? 'Lengkap' : 'Belum lengkap' }));
+      sections.push({ title: 'HPP dan laba kotor bahan per produk', cols: [t('name', 'Produk', 2.4), t('category', 'Kategori'), i('quantity', 'Terjual'), m('net', 'Penjualan bersih'), m('cost', 'HPP bahan'), m('margin', 'Laba kotor'), t('pct', 'Margin'), t('status', 'HPP')], rows: prow, totals: obj(d.totals) });
+      if (rows(d.losses).length) sections.push({ title: 'Kerugian stok pada periode (terbuang, koreksi, opname)', cols: [t('name', 'Bahan', 2.4), t('kind', 'Jenis'), { key: 'quantity', header: 'Jumlah', type: 'int' }, t('unit', 'Satuan'), m('value', 'Nilai')], rows: rows(d.losses) });
+      const stk = obj(d.stock);
+      if (rows(stk.rows).length) sections.push({ title: `Nilai stok saat ini (${stk.method === 'FIFO' ? 'FIFO' : 'rata-rata bergerak'})`, cols: [t('name', 'Bahan', 2.4), { key: 'quantity', header: 'Stok', type: 'int' }, t('baseUnit', 'Satuan'), m('avgCost', 'Rata-rata/satuan'), m('value', 'Nilai'), { key: 'costMissing', header: 'Harga belum diisi', type: 'bool' }], rows: rows(stk.rows), totals: { value: obj(stk.totals).value } });
+      if (d.note) notes.push(String(d.note));
+      if (stk.note) notes.push(String(stk.note));
+      break;
+    }
     case 'inventory':
       title = 'Laporan Stok';
       sections.push({ title: 'Posisi stok saat ini', cols: [t('name', 'Bahan', 2.4), { key: 'quantity', header: 'Stok', type: 'int' }, t('unit', 'Satuan'), { key: 'minStock', header: 'Minimum', type: 'int' }, { key: 'low', header: 'Di bawah minimum', type: 'bool' }], rows: rows(d.stock) });

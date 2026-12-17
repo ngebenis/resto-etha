@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 import { useAct, useLoad } from '../lib/ui';
+import { CostingPanel } from './Costing';
 import { ModifierStock } from './ModifierStock';
 
 interface Line { ingredientId: string; name: string; unitCode: string; quantity: number; baseQuantity: number; baseUnit: string }
@@ -81,6 +82,8 @@ export function Recipes() {
           <p className="text-xs text-slate-500">Menyimpan mengembalikan resep ke draf; konfirmasi ulang agar kembali memotong stok.</p>
         </fieldset>
       )}
+
+      <CostingPanel />
 
       <ModifierStock />
 

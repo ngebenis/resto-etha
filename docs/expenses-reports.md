@@ -27,7 +27,7 @@ Laporan dibaca langsung dari tabel transaksi sumber (tidak ada tabel agregat), s
 | Kotor | Jumlah subtotal item (item batal tidak termasuk), sebelum diskon/service/pajak |
 | Total | Kotor − diskon + service + pajak (yang ditagih) |
 | Refund | `orders.refunded_amount`, **dikaitkan ke tanggal penjualan asal** pada laporan penjualan |
-| Bersih | Total − refund. **Bukan laba** (belum ada HPP) |
+| Bersih | Total − refund. **Bukan laba**; HPP dan laba kotor bahan ada di laporan "HPP & nilai stok" (`docs/costing.md`) |
 | Pembayaran | Hanya pembayaran `VERIFIED` untuk order yang dihitung; ada baris rekonsiliasi total order vs pembayaran |
 | Penjualan produk | `order_items.line_total` item tidak batal; diskon tingkat order tidak dialokasikan ke item |
 | Kasir | Pengguna yang mencatat pembayaran |
@@ -60,7 +60,7 @@ Pengeluaran: `/expenses` (+ `/categories`, `/settings`, `/:id/approve|reject|voi
 3. Penyetuju boleh menyetujui pengeluarannya sendiri.
 4. Refund dilaporkan pada tanggal penjualan asal (laporan penjualan) dan tanggal refund (laporan batal).
 5. Kategori pengeluaran final.
-6. Tanpa angka laba sampai HPP/resep ditetapkan.
+6. Tidak ada angka laba bersih. Laba kotor bahan (penjualan bersih − HPP bahan) ada di laporan "HPP & nilai stok" dan hanya lengkap untuk produk yang resepnya terkonfirmasi dan bahannya berharga.
 
 
 ## Pengelompokan biaya (migrasi 0016)

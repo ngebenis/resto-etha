@@ -4,6 +4,7 @@
 - **Master**: kategori bahan, bahan (satuan dasar, stok minimum, aktif/nonaktif), **konversi satuan eksplisit per bahan** (mis. 1 kg = 1.000 g). Satuan tanpa konversi terdaftar **ditolak**, tidak ditebak.
 - **Buku besar stok** `stock_movements`: append-only (trigger DB menolak UPDATE/DELETE). Jenis: `OPENING`, `RECEIPT`, `ADJUSTMENT`, `WASTE`, `OPNAME`. Tiap baris menyimpan perubahan, saldo sesudahnya, pelaku, penyetuju, alasan, referensi. Saldo di `inventory_balances` (CHECK ≥ 0; perubahan yang membuat stok negatif ditolak `INSUFFICIENT_STOCK`, aman terhadap permintaan bersamaan).
 - **Saldo awal & stock opname**: hitungan fisik menjadi saldo baru. Bahan tanpa riwayat → `OPENING`; selain itu → `OPNAME` dengan selisih. Idempoten per id opname.
+- **Harga stok (opsional)**: opname dan koreksi penambahan boleh menyertakan harga per satuan dasar; tanpa harga stok ditandai "belum diisi" dan tidak dihitung nol. Lihat `docs/costing.md`.
 - **Waste** (alasan wajib) dan **koreksi** (alasan wajib, selisih bertanda). Semua diaudit; kirim ulang dengan id yang sama tidak menggandakan.
 - **Peringatan stok minimum** (`GET /inventory/alerts`, banner di UI).
 - **Kartu stok** per bahan (riwayat + saldo berjalan).
@@ -17,6 +18,7 @@
 | `inventory.manage` | bahan, konversi, supplier, PO, penerimaan | Inventory, Manager, Owner |
 | `inventory.waste` | catat waste | Inventory, Supervisor, Manager, Owner |
 | `inventory.approve` | koreksi stok & stock opname | Supervisor, Manager, Owner |
+| `inventory.costing` | ganti metode valuasi (rata-rata bergerak / FIFO) | Owner |
 Persetujuan = pelaku yang berizin `approve` (dicatat sebagai `approved_by`). Belum ada alur dua orang (usul → setuju) dan belum ada ambang nominal.
 
 ## SENGAJA BELUM ADA (menunggu keputusan owner — CLAUDE.md §5.10–5.11)

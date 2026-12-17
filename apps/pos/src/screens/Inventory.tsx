@@ -28,7 +28,7 @@ export function InventoryModal({ onClose }: { onClose: () => void }) {
         <button className={`btn ${tab === 'stock' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab('stock')}>Stok</button>
         <button className={`btn ${tab === 'buy' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab('buy')}>Pembelian</button>
       </div>
-      <p className="mb-3 rounded-lg bg-amber-50 p-2 text-sm text-amber-900">Stok berubah hanya lewat penerimaan barang, waste, koreksi, dan stock opname. Penjualan <strong>belum</strong> mengurangi stok (resep &amp; aturan pemakaian belum ditetapkan).</p>
+      <p className="mb-3 rounded-lg bg-amber-50 p-2 text-sm text-amber-900">Stok berubah hanya lewat penerimaan barang, waste, koreksi, dan stock opname. Penjualan mengurangi stok hanya untuk menu dengan resep terkonfirmasi (lihat tab Resep di dashboard admin).</p>
       {tab === 'stock' ? <StockTab canManage={can('inventory.manage')} canWaste={can('inventory.waste')} canApprove={can('inventory.approve')} /> : <BuyTab canManage={can('inventory.manage')} />}
     </Modal>
   );
@@ -82,22 +82,27 @@ function StockTab({ canManage, canWaste, canApprove }: { canManage: boolean; can
       {sub && typeof sub === 'object' && 'card' in sub && <Card ing={sub.card} onClose={() => setSub(null)} />}
       {sub && typeof sub === 'object' && 'conv' in sub && <Conv ing={sub.conv} units={units} onClose={() => setSub(null)} onSave={(code, factor) => act(() => api.put(`/inventory/ingredients/${sub.conv.id}/units`, { unitCode: code, factorToBase: factor }), 'Konversi disimpan').then(() => setSub(null))} />}
       {sub && typeof sub === 'object' && 'waste' in sub && <QtyReason key="w" title={`Waste: ${sub.waste.name}`} unit={sub.waste.baseUnit} signed={false} onClose={() => setSub(null)} onSubmit={(q, reason) => act(() => api.post('/inventory/waste', { id: uuid(), ingredientId: sub.waste.id, quantity: q, reason }), 'Waste dicatat').then(() => setSub(null))} />}
-      {sub && typeof sub === 'object' && 'adjust' in sub && <QtyReason key="a" title={`Koreksi stok: ${sub.adjust.name}`} unit={sub.adjust.baseUnit} signed onClose={() => setSub(null)} onSubmit={(q, reason) => act(() => api.post('/inventory/adjustments', { id: uuid(), ingredientId: sub.adjust.id, delta: q, reason }), 'Koreksi dicatat').then(() => setSub(null))} />}
+      {sub && typeof sub === 'object' && 'adjust' in sub && <QtyReason key="a" title={`Koreksi stok: ${sub.adjust.name}`} unit={sub.adjust.baseUnit} signed onClose={() => setSub(null)} onSubmit={(q, reason, unitCost) => act(() => api.post('/inventory/adjustments', { id: uuid(), ingredientId: sub.adjust.id, delta: q, reason, ...(unitCost !== undefined ? { unitCost } : {}) }), 'Koreksi dicatat').then(() => setSub(null))} />}
       {sub === 'opname' && <Opname items={items} onClose={() => setSub(null)} onSubmit={(lines, note) => act(() => api.post('/inventory/opname', { id: uuid(), note, lines }), 'Stock opname tersimpan').then(() => setSub(null))} />}
     </div>
   );
 }
 
-function QtyReason({ title, unit, signed, onClose, onSubmit }: { title: string; unit: string; signed: boolean; onClose: () => void; onSubmit: (q: number, reason: string) => unknown }) {
-  const [q, setQ] = useState(''); const [r, setR] = useState('');
+function QtyReason({ title, unit, signed, onClose, onSubmit }: { title: string; unit: string; signed: boolean; onClose: () => void; onSubmit: (q: number, reason: string, unitCost?: number) => unknown }) {
+  const [q, setQ] = useState(''); const [r, setR] = useState(''); const [c, setC] = useState('');
   const n = num(q);
   return (
     <Modal title={title} onClose={onClose}>
       <label className="block text-sm text-slate-600">{signed ? `Selisih dalam ${unit} (negatif untuk mengurangi)` : `Jumlah dalam ${unit}`}</label>
       <input autoFocus aria-label="Jumlah" className="mb-3 w-full rounded-xl border border-slate-300 p-3 text-lg" inputMode="decimal" value={q} onChange={(e) => setQ(e.target.value)} />
+      {signed && n > 0 && <>
+        <label className="block text-sm text-slate-600">Harga per {unit} (Rp, opsional)</label>
+        <input aria-label="Harga per satuan" className="mb-3 w-full rounded-xl border border-slate-300 p-3 text-lg" inputMode="decimal" placeholder="Kosongkan bila belum tahu" value={c} onChange={(e) => setC(e.target.value)} />
+        <p className="-mt-2 mb-3 text-xs text-slate-500">Tidak wajib. Tanpa harga, stok ini ditandai &quot;harga belum diisi&quot; di laporan HPP dan tidak dihitung nol.</p>
+      </>}
       <label className="block text-sm text-slate-600">Alasan</label>
       <input aria-label="Alasan" className="mb-4 w-full rounded-xl border border-slate-300 p-3 text-lg" value={r} onChange={(e) => setR(e.target.value)} />
-      <button className="btn btn-primary w-full" disabled={!Number.isFinite(n) || n === 0 || (!signed && n < 0) || r.trim().length < 3} onClick={() => onSubmit(n, r.trim())}>Simpan</button>
+      <button className="btn btn-primary w-full" disabled={!Number.isFinite(n) || n === 0 || (!signed && n < 0) || r.trim().length < 3 || (c.trim() !== '' && !(num(c) >= 0))} onClick={() => onSubmit(n, r.trim(), signed && n > 0 && c.trim() !== '' ? num(c) : undefined)}>Simpan</button>
     </Modal>
   );
 }
@@ -134,15 +139,16 @@ function Card({ ing, onClose }: { ing: Ingredient; onClose: () => void }) {
   );
 }
 
-function Opname({ items, onClose, onSubmit }: { items: Ingredient[]; onClose: () => void; onSubmit: (lines: { ingredientId: string; countedQuantity: number }[], note: string) => unknown }) {
-  const [v, setV] = useState<Record<string, string>>({}); const [note, setNote] = useState('');
-  const lines = items.filter((i) => v[i.id] !== undefined && v[i.id] !== '' && num(v[i.id]) >= 0).map((i) => ({ ingredientId: i.id, countedQuantity: num(v[i.id]) }));
+function Opname({ items, onClose, onSubmit }: { items: Ingredient[]; onClose: () => void; onSubmit: (lines: { ingredientId: string; countedQuantity: number; unitCost?: number }[], note: string) => unknown }) {
+  const [v, setV] = useState<Record<string, string>>({}); const [pr, setPr] = useState<Record<string, string>>({}); const [note, setNote] = useState('');
+  const lines = items.filter((i) => v[i.id] !== undefined && v[i.id] !== '' && num(v[i.id]) >= 0).map((i) => ({ ingredientId: i.id, countedQuantity: num(v[i.id]), ...((pr[i.id] ?? '').trim() !== '' && num(pr[i.id]) >= 0 ? { unitCost: num(pr[i.id]) } : {}) }));
   return (
     <Modal title="Stock opname" onClose={onClose} wide>
-      <p className="mb-2 text-sm text-slate-600">Isi hasil hitung fisik dalam satuan dasar. Bahan yang dikosongkan tidak diubah. Selisih dicatat sebagai movement dan masuk audit. Bahan tanpa riwayat dicatat sebagai saldo awal.</p>
+      <p className="mb-2 text-sm text-slate-600">Isi hasil hitung fisik dalam satuan dasar. Bahan yang dikosongkan tidak diubah. Selisih dicatat sebagai movement dan masuk audit. Bahan tanpa riwayat dicatat sebagai saldo awal. Kolom harga per satuan dasar <strong>tidak wajib</strong>: dipakai hanya bila hitungan lebih besar dari sistem; bila kosong stok itu ditandai &quot;harga belum diisi&quot; (tidak dihitung nol).</p>
       <div className="max-h-[50vh] space-y-1 overflow-y-auto">{items.filter((i) => i.isActive).map((i) => (
         <label key={i.id} className="flex items-center gap-2"><span className="mr-auto">{i.name} <span className="text-sm text-slate-500">(sistem: {fmt(i.quantity)} {i.baseUnit})</span></span>
-          <input aria-label={`Hitungan ${i.name}`} className="w-32 rounded-lg border border-slate-300 p-2 text-right" inputMode="decimal" value={v[i.id] ?? ''} onChange={(e) => setV({ ...v, [i.id]: e.target.value })} /> {i.baseUnit}</label>))}</div>
+          <input aria-label={`Hitungan ${i.name}`} className="w-32 rounded-lg border border-slate-300 p-2 text-right" inputMode="decimal" value={v[i.id] ?? ''} onChange={(e) => setV({ ...v, [i.id]: e.target.value })} /> {i.baseUnit}
+          <input aria-label={`Harga ${i.name}`} className="w-28 rounded-lg border border-slate-300 p-2 text-right" inputMode="decimal" placeholder="Rp/satuan" value={pr[i.id] ?? ''} onChange={(e) => setPr({ ...pr, [i.id]: e.target.value })} /></label>))}</div>
       <input aria-label="Catatan opname" className="my-3 w-full rounded-xl border border-slate-300 p-3" placeholder="Catatan (mis. opname awal bulan)" value={note} onChange={(e) => setNote(e.target.value)} />
       <button className="btn btn-primary w-full" disabled={lines.length === 0} onClick={() => onSubmit(lines, note.trim())}>Simpan opname ({lines.length} bahan)</button>
     </Modal>

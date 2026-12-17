@@ -47,4 +47,4 @@ Tiap item refund punya pilihan nasib bahan (`disposition`), divalidasi server te
 - Porsi hanya dipakai untuk **satu baris item utuh** (jika jumlah porsi tersedia ≥ jumlah item); tidak ada pemakaian sebagian.
 - Modifier memengaruhi stok **hanya bila fitur diaktifkan owner** (nonaktif bawaan; lihat bagian Stok modifier).
 - Pengiriman ke dapur butuh koneksi (seperti sebelumnya), jadi pemotongan stok tidak terjadi offline.
-- Resep belum dihitung ke HPP/laba; laporan stok tetap menampilkan saldo dan gerakan.
+- Biaya bahan per pemakaian dicatat untuk HPP (lihat `docs/costing.md`); laporan stok tetap menampilkan saldo dan gerakan.

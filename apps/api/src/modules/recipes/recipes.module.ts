@@ -38,6 +38,28 @@ interface DraftItem { id: string; productId: string; name: string; quantity: num
  * Pemotongan stok dari resep (hanya resep CONFIRMED), pengembalian stok, dan porsi siap saji.
  * Semua method berjalan di dalam transaksi pemanggil (client `c`).
  */
+interface ConsRow { ingredient_id: string; deducted: number; returned: number; cost_value: number; cost_unknown_qty: number; returned_cost_value: number; returned_unknown_qty: number }
+const CONS_COLS = 'ingredient_id, deducted, returned, cost_value, cost_unknown_qty, returned_cost_value, returned_unknown_qty';
+const q3 = (n: number) => Math.round(n * 1000) / 1000;
+
+/**
+ * Bahan kembali ke stok dengan BIAYA YANG SAMA seperti saat dipotong (bukan harga hari ini), agar nilai stok dan HPP konsisten.
+ * Bagian yang dulu tanpa harga kembali sebagai bagian tanpa harga.
+ */
+async function returnToStock(c: PoolClient, a: Actor, orderItemId: string, l: ConsRow, back: number, reason: string) {
+  const deducted = Number(l.deducted);
+  const knownTotal = q3(deducted - Number(l.cost_unknown_qty));
+  const knownReturned = q3(Number(l.returned) - Number(l.returned_unknown_qty));
+  const knownBack = knownTotal > 0 ? Math.max(0, Math.min(q3(back * knownTotal / deducted), q3(knownTotal - knownReturned))) : 0;
+  const unknownBack = q3(back - knownBack);
+  const unit = knownTotal > 0 ? Math.round((Number(l.cost_value) / knownTotal) * 10000) / 10000 : null;
+  if (knownBack > 0) await applyMovement(c, { storeId: a.storeId, ingredientId: l.ingredient_id, kind: 'SALE_RETURN', delta: knownBack, unitCost: unit, reason, refType: 'order_item', refId: orderItemId, by: a.id });
+  if (unknownBack > 0) await applyMovement(c, { storeId: a.storeId, ingredientId: l.ingredient_id, kind: 'SALE_RETURN', delta: unknownBack, unitCost: null, reason, refType: 'order_item', refId: orderItemId, by: a.id });
+  await c.query(
+    `UPDATE item_consumptions SET returned = returned + $3, returned_cost_value = returned_cost_value + $4, returned_unknown_qty = returned_unknown_qty + $5 WHERE order_item_id=$1 AND ingredient_id=$2`,
+    [orderItemId, l.ingredient_id, back, Math.round(knownBack * (unit ?? 0) * 10000) / 10000, unknownBack]);
+}
+
 @Injectable()
 export class RecipeStockService {
   constructor(private readonly db: DbService, private readonly audit: AuditService) {}
@@ -116,10 +138,12 @@ export class RecipeStockService {
       await c.query('INSERT INTO inventory_balances(ingredient_id, store_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [l.ingredient_id, a.storeId]);
       const bal = (await c.query<{ quantity: number }>('SELECT quantity FROM inventory_balances WHERE ingredient_id=$1 FOR UPDATE', [l.ingredient_id])).rows[0].quantity;
       const deducted = Math.min(bal, required);
+      let costValue = 0; let unknownQty = 0;
       if (deducted > 0) {
-        await applyMovement(c, { storeId: a.storeId, ingredientId: l.ingredient_id, kind: 'SALE', delta: -deducted, reason: `Penjualan order #${order.orderNo}`, refType: 'order_item', refId: d.id, by: a.id });
+        const mv = await applyMovement(c, { storeId: a.storeId, ingredientId: l.ingredient_id, kind: 'SALE', delta: -deducted, reason: `Penjualan order #${order.orderNo}`, refType: 'order_item', refId: d.id, by: a.id });
+        costValue = mv.costValue; unknownQty = mv.unknownQty;
       }
-      await c.query('INSERT INTO item_consumptions(order_item_id, ingredient_id, required, deducted) VALUES ($1,$2,$3,$4)', [d.id, l.ingredient_id, required, deducted]);
+      await c.query('INSERT INTO item_consumptions(order_item_id, ingredient_id, required, deducted, cost_value, cost_unknown_qty) VALUES ($1,$2,$3,$4,$5,$6)', [d.id, l.ingredient_id, required, deducted, costValue, unknownQty]);
       if (deducted < required) {
         await this.audit.log(a, a.storeId, 'recipe.stock_shortfall', 'order_item', d.id, { ingredientId: l.ingredient_id, required, deducted, product: d.name }, c);
       }
@@ -139,8 +163,7 @@ export class RecipeStockService {
       await this.audit.log(a, a.storeId, 'recipe.portion_returned', 'order_item', item.id, { quantity: item.quantity }, c);
       return;
     }
-    const cons = (await c.query<{ ingredient_id: string; deducted: number; returned: number }>(
-      'SELECT ingredient_id, deducted, returned FROM item_consumptions WHERE order_item_id=$1 FOR UPDATE', [item.id])).rows;
+    const cons = (await c.query<ConsRow>(`SELECT ${CONS_COLS} FROM item_consumptions WHERE order_item_id=$1 FOR UPDATE`, [item.id])).rows;
     if (!cons.length) return;
     if (item.kitchenStatus === 'READY') {
       const hold = await this.holdMinutes(c, a.storeId);
@@ -159,8 +182,7 @@ export class RecipeStockService {
     for (const l of cons) {
       const back = Math.round((l.deducted - l.returned) * 1000) / 1000;
       if (back <= 0) continue;
-      await applyMovement(c, { storeId: a.storeId, ingredientId: l.ingredient_id, kind: 'SALE_RETURN', delta: back, reason: 'Item dibatalkan sebelum matang', refType: 'order_item', refId: item.id, by: a.id });
-      await c.query('UPDATE item_consumptions SET returned = returned + $3 WHERE order_item_id=$1 AND ingredient_id=$2', [item.id, l.ingredient_id, back]);
+      await returnToStock(c, a, item.id, l, back, 'Item dibatalkan sebelum matang');
     }
     await this.audit.log(a, a.storeId, 'recipe.stock_returned', 'order_item', item.id, { quantity: item.quantity }, c);
   }
@@ -172,14 +194,12 @@ export class RecipeStockService {
    */
   async applyRefundDisposition(c: PoolClient, a: Actor, it: { id: string; productId: string; itemQuantity: number; quantity: number; disposition: 'RESTOCK' | 'READY_PORTION' | 'WASTE'; readyAt: string | null }) {
     if (it.disposition === 'RESTOCK') {
-      const cons = (await c.query<{ ingredient_id: string; deducted: number; returned: number }>(
-        'SELECT ingredient_id, deducted, returned FROM item_consumptions WHERE order_item_id=$1 FOR UPDATE', [it.id])).rows;
+      const cons = (await c.query<ConsRow>(`SELECT ${CONS_COLS} FROM item_consumptions WHERE order_item_id=$1 FOR UPDATE`, [it.id])).rows;
       for (const l of cons) {
         const share = Math.round((l.deducted * it.quantity / it.itemQuantity) * 1000) / 1000;
         const back = Math.min(share, Math.round((l.deducted - l.returned) * 1000) / 1000);
         if (back <= 0) continue;
-        await applyMovement(c, { storeId: a.storeId, ingredientId: l.ingredient_id, kind: 'SALE_RETURN', delta: back, reason: 'Refund: item belum diolah, bahan kembali ke stok', refType: 'order_item', refId: it.id, by: a.id });
-        await c.query('UPDATE item_consumptions SET returned = returned + $3 WHERE order_item_id=$1 AND ingredient_id=$2', [it.id, l.ingredient_id, back]);
+        await returnToStock(c, a, it.id, l, back, 'Refund: item belum diolah, bahan kembali ke stok');
       }
       await this.audit.log(a, a.storeId, 'recipe.refund_restocked', 'order_item', it.id, { quantity: it.quantity }, c);
       return 'RESTOCK';

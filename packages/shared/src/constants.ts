@@ -48,6 +48,7 @@ export const PERMISSIONS = [
   'inventory.manage',
   'inventory.waste',
   'inventory.approve',
+  'inventory.costing',
   'expense.create',
   'expense.approve',
   'hr.view',

@@ -41,3 +41,4 @@ Logout tidak menghapus outbox; operasi milik pengguna lain hanya dikirim saat pe
 - `scripts/e2e-offline-stale.cjs`: antrean offline dibuat berumur 31 menit (IndexedDB), lencana merah "antrean tertahan >30 mnt" muncul, lalu hilang setelah server kembali dan sinkron.
 - `scripts/e2e-pos-modstock.cjs`: pesanan dari layar POS dengan modifier; stok bahan berkurang hanya resep dasar saat stok modifier nonaktif, dan resep + modifier saat aktif.
 - `scripts/e2e-pos-refund-approval.cjs`: layar POS untuk refund (pilihan nasib bahan menurut status dapur: belum dimasak → stok kembali, sudah disajikan → hanya Terbuang; QRIS wajib referensi) dan antrean persetujuan cash-in di atas batas (kasir tidak bisa menyetujui; manager setuju/tolak).
+- `scripts/e2e-costing.cjs`: opname dari POS dengan harga opsional, panel valuasi di admin (ganti metode oleh owner, manager tidak bisa), laporan "HPP & nilai stok" beserta PDF.

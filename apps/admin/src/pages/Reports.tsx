@@ -8,7 +8,7 @@ interface Rep { range?: { from: string; to: string }; rows?: Row[]; totals?: Row
 
 const TABS = [
   ['dashboard', 'Ringkasan'], ['sales', 'Penjualan'], ['products', 'Produk'], ['payments', 'Pembayaran'], ['cashiers', 'Kasir'],
-  ['voids', 'Batal & refund'], ['expenses', 'Pengeluaran'], ['payroll', 'Gaji'], ['shifts', 'Shift'], ['cashflow', 'Arus kas laci'], ['bank', 'Rekening'], ['qrismatch', 'Cocok QRIS'], ['consignment', 'Titipan'], ['purchasing', 'Pembelian'], ['inventory', 'Stok'],
+  ['voids', 'Batal & refund'], ['expenses', 'Pengeluaran'], ['payroll', 'Gaji'], ['shifts', 'Shift'], ['cashflow', 'Arus kas laci'], ['bank', 'Rekening'], ['qrismatch', 'Cocok QRIS'], ['consignment', 'Titipan'], ['purchasing', 'Pembelian'], ['inventory', 'Stok'], ['cogs', 'HPP & nilai stok'],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -142,6 +142,16 @@ export function Reports() {
             <h3 className="mb-1 mt-4 font-semibold">Pergerakan pada periode</h3>
             <Table rows={(data.movements ?? []) as Row[]} cols={[['name', 'Bahan'], ['unit', 'Satuan'], ['received', 'Diterima'], ['waste', 'Terbuang'], ['adjustments', 'Penyesuaian']]} />
             <p className="mt-2 text-xs text-slate-500">{data.note}</p>
+          </>}
+          {tab === 'cogs' && <>
+            <p className="mb-2 rounded-lg bg-slate-50 p-2 text-sm text-slate-700">Metode valuasi saat ini: <strong>{data.method === 'FIFO' ? 'FIFO' : 'Rata-rata bergerak'}</strong>. {Number((data.totals as Row)?.productsIncomplete) > 0 && <span className="font-semibold text-amber-800">{String((data.totals as Row).productsIncomplete)} produk HPP-nya belum lengkap (bahan tanpa harga atau resep belum terkonfirmasi).</span>}</p>
+            <h3 className="mb-1 font-semibold">HPP dan laba kotor bahan per produk</h3>
+            <Table rows={(data.rows ?? []) as Row[]} foot={data.totals as Row} cols={[['name', 'Produk'], ['category', 'Kategori'], ['quantity', 'Terjual'], ['net', 'Penjualan bersih', rp], ['cost', 'HPP bahan', rp], ['margin', 'Laba kotor', rp], ['marginPct', 'Margin', (v) => (v === null || v === undefined ? '—' : `${String(v).replace('.', ',')}%`)], ['complete', 'HPP', (v) => (v ? 'Lengkap' : '⚠ Belum lengkap')]]} />
+            <h3 className="mb-1 mt-4 font-semibold">Kerugian stok pada periode (terbuang, koreksi, opname)</h3>
+            <Table rows={(data.losses ?? []) as Row[]} cols={[['name', 'Bahan'], ['kind', 'Jenis'], ['quantity', 'Jumlah'], ['unit', 'Satuan'], ['value', 'Nilai', rp], ['unknownQuantity', 'Tanpa harga']]} />
+            <h3 className="mb-1 mt-4 font-semibold">Nilai stok saat ini</h3>
+            <Table rows={(((data.stock as unknown as Row)?.rows) ?? []) as unknown as Row[]} foot={{ value: (((data.stock as unknown as Row)?.totals) as unknown as Row)?.value }} cols={[['name', 'Bahan'], ['quantity', 'Stok'], ['baseUnit', 'Satuan'], ['avgCost', 'Rata-rata/satuan', (v) => (v === null || v === undefined ? '—' : rp(v))], ['value', 'Nilai', rp], ['costMissing', 'Harga', (v) => (v ? '⚠ Sebagian belum diisi' : 'Lengkap')]]} />
+            <p className="mt-2 text-xs text-slate-500">{data.note as string}</p>
           </>}
           {tab === 'cashflow' && <CashFlow d={data} />}
           {tab === 'bank' && <BankReport d={data} />}

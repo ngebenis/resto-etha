@@ -8,6 +8,7 @@ import { renderPdf } from './reports.pdf';
 import { renderCsv } from './reports.csv';
 import { renderXlsx } from './reports.xlsx';
 import { QRIS_LAG_DAYS, matchQris } from './qris-match';
+import { stockValuation } from '../inventory/stock';
 import { REPORT_PDF_TYPES, ReportPdfType, buildPayslipSpec, buildReportSpec } from './reports.pdf-specs';
 
 /**
@@ -351,6 +352,40 @@ export class ReportsService {
       note: 'Nilai "diterima" = jumlah diterima × harga PO. Tanggal menurut pembuatan PO.' };
   }
 
+  /**
+   * HPP bahan dan laba kotor bahan per produk. Penjualan bersih = definisi laporan produk (harga item sebelum diskon order, dikurangi refund).
+   * HPP = biaya konsumsi resep yang tercatat saat stok dipotong (snapshot sesuai metode saat itu) dikurangi biaya yang dikembalikan ke stok.
+   * Produk tanpa resep terkonfirmasi tidak punya HPP: ditandai "belum lengkap", bukan dihitung nol seolah gratis.
+   */
+  async cogs(storeId: string, r: Range) {
+    const method = (await this.db.query<{ m: string }>('SELECT costing_method AS m FROM stores WHERE id=$1', [storeId])).rows[0].m;
+    const rows = (await this.db.query<{ name: string; category: string | null; quantity: number; net: number; cost: number; unknownQuantity: number; noRecipeQuantity: number }>(
+      `${PO}
+       SELECT i.product_id::text AS key, max(i.product_name) AS name, max(pc.name) AS category, sum(i.quantity)::int AS quantity,
+              sum(i.line_total) - COALESCE(sum(rf.v),0) AS net,
+              round(COALESCE(sum(c.cost),0)) AS cost, COALESCE(sum(c.unk),0) AS "unknownQuantity",
+              COALESCE(sum(i.quantity) FILTER (WHERE COALESCE(c.n,0) = 0 AND NOT EXISTS (SELECT 1 FROM portion_claims pcl WHERE pcl.order_item_id=i.id)),0)::int AS "noRecipeQuantity"
+         FROM order_items i JOIN po ON po.id=i.order_id LEFT JOIN products p ON p.id=i.product_id LEFT JOIN product_categories pc ON pc.id=p.category_id
+         LEFT JOIN LATERAL (SELECT sum(ri.quantity) * i.unit_price AS v FROM refund_items ri WHERE ri.order_item_id=i.id) rf ON true
+         LEFT JOIN LATERAL (SELECT sum(cost_value - returned_cost_value) AS cost, sum(cost_unknown_qty - returned_unknown_qty) AS unk, count(*) AS n FROM item_consumptions WHERE order_item_id=i.id) c ON true
+        WHERE i.status <> 'CANCELLED' GROUP BY i.product_id ORDER BY net DESC, 3`, [storeId, r.from, r.to])).rows;
+    const out = rows.map((x) => ({ ...x, margin: x.net - x.cost, marginPct: x.net > 0 ? Math.round(((x.net - x.cost) / x.net) * 1000) / 10 : null, complete: Number(x.unknownQuantity) <= 0 && x.noRecipeQuantity === 0 }));
+    const losses = (await this.db.query<{ name: string; unit: string; kind: string; quantity: number; value: number; unknownQuantity: number }>(
+      `WITH s AS (SELECT timezone AS tz FROM stores WHERE id=$1)
+       SELECT i.name, i.base_unit AS unit, m.kind, -sum(m.quantity_delta) AS quantity, round(sum(COALESCE(m.cost_value,0))) AS value, sum(m.cost_unknown_qty) AS "unknownQuantity"
+         FROM stock_movements m CROSS JOIN s JOIN ingredients i ON i.id=m.ingredient_id
+        WHERE m.store_id=$1 AND m.kind IN ('WASTE','ADJUSTMENT','OPNAME') AND m.quantity_delta < 0 AND (m.created_at AT TIME ZONE s.tz)::date BETWEEN $2::date AND $3::date
+        GROUP BY i.name, i.base_unit, m.kind ORDER BY value DESC, i.name`, [storeId, r.from, r.to])).rows;
+    const sum = (k: 'net' | 'cost') => out.reduce((t, x) => t + Number(x[k]), 0);
+    const incomplete = out.filter((x) => !x.complete).length;
+    const stock = await stockValuation(this.db, storeId);
+    return {
+      range: r, method, rows: out, losses, stock,
+      totals: { quantity: out.reduce((t, x) => t + x.quantity, 0), net: sum('net'), cost: sum('cost'), margin: sum('net') - sum('cost'), lossValue: losses.reduce((t, x) => t + x.value, 0), productsIncomplete: incomplete },
+      note: `Metode valuasi saat ini: ${method === 'FIFO' ? 'FIFO' : 'rata-rata bergerak'}. HPP memakai biaya yang tercatat saat bahan dipotong (pergantian metode tidak mengubah riwayat). Baris "belum lengkap": ada bahan tanpa harga atau produk belum punya resep terkonfirmasi, sehingga HPP-nya kurang dari sebenarnya. Laba kotor bahan = penjualan bersih - HPP bahan; bukan laba bersih (belum mengurangi gaji, sewa, dan biaya operasional). Item yang memakai porsi siap saji tidak punya HPP sendiri (biayanya sudah tercatat pada pesanan asal).`,
+    };
+  }
+
   async inventory(storeId: string, r: Range) {
     const stock = (await this.db.query(
       `SELECT i.name, i.base_unit AS unit, COALESCE(b.quantity,0) AS quantity, i.min_stock AS "minStock", (i.min_stock > 0 AND COALESCE(b.quantity,0) < i.min_stock) AS low
@@ -361,7 +396,7 @@ export class ReportsService {
               COALESCE(sum(m.quantity_delta) FILTER (WHERE m.kind IN ('ADJUSTMENT','OPNAME','OPENING')),0) AS adjustments
          FROM stock_movements m CROSS JOIN s JOIN ingredients i ON i.id=m.ingredient_id
         WHERE m.store_id=$1 AND (m.created_at AT TIME ZONE s.tz)::date BETWEEN $2::date AND $3::date GROUP BY i.name, i.base_unit ORDER BY i.name`, [storeId, r.from, r.to])).rows;
-    return { range: r, stock, movements, note: 'Stok adalah posisi saat ini. Penjualan belum mengurangi stok (resep belum ditetapkan); nilai stok belum dihitung (metode valuasi belum diputuskan).' };
+    return { range: r, stock, movements, note: 'Stok adalah posisi saat ini. Penjualan mengurangi stok hanya untuk produk dengan resep terkonfirmasi; nilai stok ada di laporan HPP & nilai stok.' };
   }
 
   async dashboard(storeId: string, date?: string) {
@@ -395,6 +430,7 @@ export class ReportsController {
   private async pdf(a: Actor, type: ReportPdfType, f?: string, t?: string, by?: string, format: ExportFormat = 'pdf'): Promise<ExportResult> {
     if (by && by !== 'product' && by !== 'category') throw badRequest('VALIDATION_ERROR', 'by harus product atau category');
     if ((type === 'bank' || type === 'qrismatch') && !hasPerm(a, 'bank.view')) throw forbidden();
+    if (type === 'cogs' && !hasPerm(a, 'inventory.view')) throw forbidden();
     const svc = this.svc;
     let data: Record<string, unknown>; let from: string; let to: string;
     if (type === 'dashboard') { const d = await svc.dashboard(a.storeId, t); data = d as unknown as Record<string, unknown>; from = to = d.date; }
@@ -479,6 +515,8 @@ export class ReportsController {
   async consignment(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.svc.consignment(a.storeId, await this.r(a, f, t)); }
   @Get('purchasing') @RequirePermissions('report.view')
   async purchasing(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.svc.purchasing(a.storeId, await this.r(a, f, t)); }
+  @Get('cogs') @RequirePermissions('report.view', 'inventory.view')
+  async cogs(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.svc.cogs(a.storeId, await this.r(a, f, t)); }
   @Get('inventory') @RequirePermissions('report.view')
   async inventory(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.svc.inventory(a.storeId, await this.r(a, f, t)); }
 }
