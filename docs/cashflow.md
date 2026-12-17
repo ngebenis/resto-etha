@@ -37,6 +37,7 @@ Cash-in juga bisa dicatat dan dibatalkan (alasan wajib; hanya selama shift terbu
 ## Setor tunai, penarikan owner, dan batas nominal (migrasi 0017)
 - **Setor tunai ke rekening** (POS: Cash-in → "Uang keluar laci", `POST /cash/outs` jenis `BANK_DEPOSIT`): mengurangi kas laci dan menambah saldo rekening (mutasi `CASH_DEPOSIT`) dalam satu transaksi. Butuh shift terbuka dan kas cukup (`INSUFFICIENT_CASH`). Dibatalkan hanya lewat catatan uang keluar (bukan lewat mutasi bank, `USE_CASH_OUT`) dan hanya selama shift terbuka.
 - **Penarikan owner dari laci** (`OWNER_WITHDRAWAL`): uang keluar laci yang dibawa owner. Bukan biaya, bukan gaji, dan tidak masuk laporan Pengeluaran; tampil di Arus kas laci dan kolom "Setor/tarik owner" laporan Shift. **Penarikan owner dari rekening** dicatat di admin (Kas & Bank → mutasi, jenis "Penarikan owner").
+- **Admin (Kas & Bank → "Uang keluar laci")**: form dan daftar setor tunai/penarikan owner untuk shift yang sedang terbuka, plus pembatalan dengan alasan (hanya selama shift terbuka). Aturan dan batas nominal sama dengan POS.
 - **Batas nominal** (admin: Kas & Bank → "Batas nominal", izin `cash.approve`, API `GET/POST /cash/settings`): default **tanpa batas**. Bila diisi, cash-in, setor tunai, dan penarikan owner di atas batas hanya bisa dicatat user dengan izin `cash.approve` (Owner/Manager); lainnya ditolak `APPROVAL_REQUIRED`. Belum ada antrean persetujuan: user berwenang mencatat sendiri. Pada database yang sudah berjalan, tambahkan izin `cash.approve` ke role lewat tab Role & izin.
 
 ## Impor mutasi bank (CSV)

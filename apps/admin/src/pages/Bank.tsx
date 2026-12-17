@@ -7,10 +7,12 @@ import { BankImport } from './BankImport';
 
 interface Account { id: string; name: string; bankName: string | null; accountHint: string | null; openingBalance: number; openingDate: string; isActive: boolean; bookBalance: number; lastReconciliation: { statementDate: string; statementBalance: number; difference: number } | null }
 interface Entry { id: string; accountName: string; date: string; kind: string; direction: 'IN' | 'OUT'; amount: number; description: string; reference: string | null; status: string; voidReason: string | null; cashMovementId: string | null }
+interface CashOut { id: string; kind: string; amount: number; description: string; reference: string | null; status: string; voidReason: string | null; bankAccountName: string | null; createdAt: string; createdByName: string }
 interface OpenSession { id: string; openedByName: string; openedAt: string; expectedCash: number }
 interface Movement { id: string; kind: string; amount: number; description: string; status: string; bankAccountName: string | null; createdAt: string; createdByName: string }
 const KIND: Record<string, string> = { QRIS_SETTLEMENT: 'QRIS masuk', TRANSFER_IN: 'Transfer masuk', OTHER_IN: 'Masuk lainnya', ATM_WITHDRAWAL: 'Tarik tunai ATM', BANK_FEE: 'Biaya bank', TRANSFER_OUT: 'Transfer keluar', OTHER_OUT: 'Keluar lainnya', CASH_DEPOSIT: 'Setor tunai dari laci', OWNER_WITHDRAWAL: 'Penarikan owner' };
 const MKIND: Record<string, string> = { ATM_WITHDRAWAL: 'Tarik tunai ATM', OWNER_CAPITAL: 'Modal dari owner', OTHER_IN: 'Lainnya' };
+const OKIND: Record<string, string> = { BANK_DEPOSIT: 'Setor tunai ke rekening', OWNER_WITHDRAWAL: 'Penarikan owner' };
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
 const digits = (s: string) => Number(s.replace(/[^\d-]/g, '')) || 0;
 
@@ -20,6 +22,8 @@ export function Bank() {
   const [accounts, reloadA] = useLoad<Account[]>('/bank/accounts');
   const [entries, reloadE] = useLoad<Entry[]>('/bank/entries');
   const [sessions, reloadS] = useLoad<OpenSession[]>('/cash/open-sessions');
+  const [outs, reloadO] = useLoad<CashOut[]>('/cash/outs');
+  const [ot, setOt] = useState({ sessionId: '', kind: 'BANK_DEPOSIT', accountId: '', amount: '', description: '', reference: '' });
   const [moves, reloadM] = useLoad<Movement[]>('/cash/movements');
   const reload = async () => { await Promise.all([reloadA(), reloadE(), reloadS(), reloadM()]); };
   const act = useAct(reload);
@@ -143,6 +147,32 @@ export function Bank() {
                 <td className="p-2 text-right">{m.status === 'POSTED' && <button className="btn btn-ghost" onClick={() => { const reason = prompt('Alasan membatalkan uang masuk ini? (hanya bisa selama shift terbuka)'); if (reason && reason.trim().length >= 3) void act(() => api.post(`/cash/movements/${m.id}/void`, { reason: reason.trim() }), 'Uang masuk dibatalkan'); }}>Batalkan</button>}</td>
               </tr>))}</tbody></table>
             {moves && moves.length === 0 && <p className="p-4 text-slate-500">Belum ada uang masuk laci.</p>}</div>
+        </section>
+      )}
+
+      {can('cash.movement') && (
+        <section>
+          <h3 className="mb-2 text-lg font-semibold">Uang keluar laci (setor tunai / penarikan owner)</h3>
+          <p className="mb-2 text-sm text-slate-600">Mengurangi kas seharusnya shift yang terbuka. <strong>Setor tunai</strong> otomatis menambah mutasi rekening tujuan; <strong>penarikan owner</strong> bukan biaya operasional.</p>
+          {sessions && sessions.length === 0 ? <p className="rounded-lg bg-amber-50 p-3 text-amber-900">Tidak ada shift yang terbuka.</p> : (
+            <fieldset className="card mb-3 grid grid-cols-2 gap-2 p-3 md:grid-cols-6"><legend className="px-1 text-sm font-semibold">Catat uang keluar</legend>
+              <select className="inp" aria-label="Shift asal uang keluar" value={ot.sessionId || sessions?.[0]?.id || ''} onChange={(e) => setOt({ ...ot, sessionId: e.target.value })}>{(sessions ?? []).map((x) => <option key={x.id} value={x.id}>{x.openedByName}</option>)}</select>
+              <select className="inp" aria-label="Jenis uang keluar" value={ot.kind} onChange={(e) => setOt({ ...ot, kind: e.target.value })}>{Object.entries(OKIND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+              {ot.kind === 'BANK_DEPOSIT' ? <select className="inp" aria-label="Rekening tujuan setoran" value={ot.accountId || active[0]?.id || ''} onChange={(e) => setOt({ ...ot, accountId: e.target.value })}>{active.length === 0 && <option value="">Belum ada rekening</option>}{active.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select> : <span />}
+              <input className="inp" aria-label="Nominal uang keluar" placeholder="Nominal" inputMode="numeric" value={ot.amount} onChange={(e) => setOt({ ...ot, amount: e.target.value })} />
+              <input className="inp" aria-label="Keterangan uang keluar" placeholder="Keterangan (min. 3 huruf)" value={ot.description} onChange={(e) => setOt({ ...ot, description: e.target.value })} />
+              <button className="btn btn-primary" disabled={digits(ot.amount) <= 0 || ot.description.trim().length < 3 || !(ot.sessionId || sessions?.[0]?.id) || (ot.kind === 'BANK_DEPOSIT' && !(ot.accountId || active[0]?.id))} onClick={async () => {
+                if (await act(() => api.post('/cash/outs', { id: randomId(), cashSessionId: ot.sessionId || sessions![0].id, kind: ot.kind, amount: digits(ot.amount), description: ot.description.trim(), ...(ot.kind === 'BANK_DEPOSIT' ? { bankAccountId: ot.accountId || active[0].id } : {}) }), 'Uang keluar dicatat')) { setOt({ ...ot, amount: '', description: '' }); void reloadO(); }
+              }}>Catat</button>
+            </fieldset>)}
+          <div className="card overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-b text-slate-600"><tr><th className="p-3">Waktu</th><th>Jenis</th><th>Keterangan</th><th>Rekening</th><th className="text-right">Nominal</th><th>Oleh</th><th /></tr></thead>
+            <tbody>{(outs ?? []).map((o) => (
+              <tr key={o.id} className={`border-b border-slate-100 ${o.status === 'VOIDED' ? 'text-slate-400 line-through' : ''}`}>
+                <td className="p-3">{new Date(o.createdAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'short', timeStyle: 'short' })}</td><td>{OKIND[o.kind] ?? o.kind}</td><td>{o.description}{o.voidReason && ` (batal: ${o.voidReason})`}</td><td>{o.bankAccountName ?? '—'}</td>
+                <td className="text-right tabular-nums">{rp(o.amount)}</td><td>{o.createdByName}</td>
+                <td className="p-2 text-right">{o.status === 'POSTED' && <button className="btn btn-ghost" onClick={async () => { const reason = prompt('Alasan membatalkan uang keluar ini? (hanya bisa selama shift terbuka)'); if (reason && reason.trim().length >= 3 && await act(() => api.post(`/cash/outs/${o.id}/void`, { reason: reason.trim() }), 'Uang keluar dibatalkan')) void reloadO(); }}>Batalkan</button>}</td>
+              </tr>))}</tbody></table>
+            {outs && outs.length === 0 && <p className="p-4 text-slate-500">Belum ada uang keluar laci.</p>}</div>
         </section>
       )}
     </div>
