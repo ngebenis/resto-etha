@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, Injectable, Module, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsInt, IsOptional, IsPositive, IsString, IsUUID, Max, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsPositive, IsString, IsUUID, Max, Min, ValidateNested } from 'class-validator';
 import { PoolClient } from 'pg';
 import { AuditService } from '../../common/audit.service';
 import { badRequest, conflict, notFound } from '../../common/errors';
@@ -17,6 +17,16 @@ class RecipeLineDto {
 class RecipeDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => RecipeLineDto) items!: RecipeLineDto[];
 }
+class ModStockLineDto {
+  @IsUUID() ingredientId!: string;
+  @IsIn(['ADD', 'SUBTRACT']) effect!: 'ADD' | 'SUBTRACT';
+  @IsOptional() @IsString() unitCode?: string;
+  @IsPositive() quantity!: number;
+}
+class ModStockDto {
+  @IsArray() @ArrayMaxSize(30) @ValidateNested({ each: true }) @Type(() => ModStockLineDto) items!: ModStockLineDto[];
+}
+class ModStockEnabledDto { @IsBoolean() enabled!: boolean; }
 class HoldDto {
   @IsInt() @Min(0) @Max(1440) readyPortionHoldMinutes!: number;
 }
@@ -87,9 +97,20 @@ export class RecipeStockService {
   }
 
   private async consume(c: PoolClient, a: Actor, order: { id: string; orderNo: string }, d: DraftItem) {
-    const lines = (await c.query<{ ingredient_id: string; base_quantity: number }>(
+    const base = (await c.query<{ ingredient_id: string; base_quantity: number }>(
       `SELECT ri.ingredient_id, ri.base_quantity FROM recipes r JOIN recipe_items ri ON ri.recipe_id=r.id WHERE r.product_id=$1 AND r.store_id=$2 AND r.status='CONFIRMED' ORDER BY ri.ingredient_id`,
       [d.productId, a.storeId])).rows;
+    // Per 1 porsi: resep dasar + (hanya bila fitur diaktifkan owner dan resep dasar terkonfirmasi) efek modifier yang dipilih.
+    const per = new Map<string, number>(base.map((l) => [l.ingredient_id, Number(l.base_quantity)]));
+    if (base.length) {
+      const enabled = (await c.query<{ e: boolean }>('SELECT modifier_stock_enabled AS e FROM stores WHERE id=$1', [a.storeId])).rows[0].e;
+      if (enabled) {
+        const mods = (await c.query<{ ingredient_id: string; effect: 'ADD' | 'SUBTRACT'; base_quantity: number }>(
+          `SELECT ms.ingredient_id, ms.effect, ms.base_quantity FROM order_item_modifiers om JOIN modifier_stock_items ms ON ms.modifier_id=om.modifier_id WHERE om.order_item_id=$1`, [d.id])).rows;
+        for (const m of mods) per.set(m.ingredient_id, (per.get(m.ingredient_id) ?? 0) + (m.effect === 'ADD' ? 1 : -1) * Number(m.base_quantity));
+      }
+    }
+    const lines = [...per.entries()].filter(([, q]) => q > 0).sort(([x], [y]) => (x < y ? -1 : 1)).map(([ingredient_id, base_quantity]) => ({ ingredient_id, base_quantity }));
     for (const l of lines) {
       const required = Math.round(l.base_quantity * d.quantity * 1000) / 1000;
       await c.query('INSERT INTO inventory_balances(ingredient_id, store_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [l.ingredient_id, a.storeId]);
@@ -207,6 +228,46 @@ export class RecipesController {
       return (await c.query(
         `SELECT rp.id, p.name AS "productName", rp.quantity, rp.remaining, rp.ready_at AS "readyAt", rp.expires_at AS "expiresAt", rp.status
            FROM ready_portions rp JOIN products p ON p.id=rp.product_id WHERE rp.store_id=$1 ORDER BY rp.created_at DESC LIMIT 50`, [a.storeId])).rows;
+    });
+  }
+
+  // ===== Stok modifier (nonaktif bawaan) =====
+  @Get('modifier-stock') @RequirePermissions('inventory.view')
+  async modifierStock(@CurrentActor() a: Actor) {
+    const enabled = (await this.db.query<{ e: boolean }>('SELECT modifier_stock_enabled AS e FROM stores WHERE id=$1', [a.storeId])).rows[0].e;
+    const modifiers = (await this.db.query(
+      `SELECT m.id AS "modifierId", g.name AS "groupName", m.name, m.price_delta AS "priceDelta",
+              COALESCE((SELECT json_agg(json_build_object('ingredientId', s.ingredient_id, 'name', i.name, 'effect', s.effect, 'unitCode', s.unit_code, 'quantity', s.quantity,
+                          'baseQuantity', s.base_quantity, 'baseUnit', i.base_unit) ORDER BY i.name)
+                          FROM modifier_stock_items s JOIN ingredients i ON i.id=s.ingredient_id WHERE s.modifier_id=m.id), '[]'::json) AS items
+         FROM modifiers m JOIN modifier_groups g ON g.id=m.group_id WHERE g.store_id=$1 AND m.is_active ORDER BY g.name, m.name`, [a.storeId])).rows;
+    return { enabled, modifiers };
+  }
+
+  @Put('modifier-stock/enabled') @RequirePermissions('inventory.approve')
+  async setModifierStockEnabled(@CurrentActor() a: Actor, @Body() dto: ModStockEnabledDto) {
+    return this.db.tx(async (c) => {
+      const old = (await c.query<{ e: boolean }>('SELECT modifier_stock_enabled AS e FROM stores WHERE id=$1 FOR UPDATE', [a.storeId])).rows[0].e;
+      await c.query('UPDATE stores SET modifier_stock_enabled=$2 WHERE id=$1', [a.storeId, dto.enabled]);
+      if (old !== dto.enabled) await this.audit.log(a, a.storeId, 'recipe.modifier_stock_toggled', 'store', a.storeId, { from: old, to: dto.enabled }, c);
+      return { enabled: dto.enabled };
+    });
+  }
+
+  @Put('modifier-stock/:modifierId') @RequirePermissions('inventory.manage')
+  async saveModifierStock(@CurrentActor() a: Actor, @Param('modifierId', ParseUUIDPipe) modifierId: string, @Body() dto: ModStockDto) {
+    if (new Set(dto.items.map((i) => i.ingredientId)).size !== dto.items.length) throw badRequest('DUPLICATE_INGREDIENT', 'Satu bahan hanya boleh muncul sekali per modifier');
+    return this.db.tx(async (c) => {
+      const m = (await c.query('SELECT 1 FROM modifiers m JOIN modifier_groups g ON g.id=m.group_id WHERE m.id=$1 AND g.store_id=$2', [modifierId, a.storeId])).rows[0];
+      if (!m) throw notFound('Modifier');
+      await c.query('DELETE FROM modifier_stock_items WHERE modifier_id=$1', [modifierId]);
+      for (const it of dto.items) {
+        const b = await toBase(c, a.storeId, it.ingredientId, it.unitCode, it.quantity);
+        await c.query('INSERT INTO modifier_stock_items(modifier_id, ingredient_id, effect, unit_code, quantity, factor_to_base, base_quantity) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+          [modifierId, it.ingredientId, it.effect, b.unit, it.quantity, b.factor, b.baseQty]);
+      }
+      await this.audit.log(a, a.storeId, 'recipe.modifier_stock_saved', 'modifier', modifierId, { lines: dto.items.length }, c);
+      return { modifierId, lines: dto.items.length };
     });
   }
 

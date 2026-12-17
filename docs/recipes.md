@@ -30,6 +30,12 @@ Tiap item refund punya pilihan nasib bahan (`disposition`), divalidasi server te
 | Sudah disajikan (SERVED) | `WASTE` saja | `WASTE`: **tidak dioper ke pelanggan lain** (keamanan pangan) |
 `WASTE` tidak membuat gerakan stok baru karena stok sudah terpotong saat dikirim ke dapur; dicatat di `refund_items.disposition` dan audit (`recipe.cooked_item_wasted`, `via: refund`). Pilihan yang tidak diizinkan ditolak `INVALID_DISPOSITION`. Item tanpa resep terkonfirmasi: disposisi `NONE`, tanpa efek stok. POS: dialog refund menampilkan pilihan per item. Refund yang dikirim ulang tidak mengembalikan stok dua kali (idempoten per `id` refund).
 
+## Stok modifier (migrasi 0021) — NONAKTIF bawaan
+- Tabel `modifier_stock_items`: per modifier, bahan + efek `ADD` (tambah pemakaian) atau `SUBTRACT` (kurangi) + takaran per 1 porsi menu. Flag `stores.modifier_stock_enabled` (default `false`).
+- Selama nonaktif, aturan boleh disiapkan tetapi **stok tidak berubah**. Saat aktif, saat order dikirim ke dapur: pemakaian per bahan = resep dasar + Σ efek modifier yang dipilih (× jumlah porsi). Hanya untuk menu yang **resep dasarnya terkonfirmasi**; hasil ≤ 0 tidak memotong. Nilai aktual tersimpan di `item_consumptions`, jadi pembatalan dan refund mengembalikan sesuai konsumsi nyata.
+- API: `GET /recipes/modifier-stock`, `PUT /recipes/modifier-stock/:modifierId` (`inventory.manage`, ganti seluruh aturan), `PUT /recipes/modifier-stock/enabled` (`inventory.approve`, tercatat di audit `recipe.modifier_stock_toggled`).
+- Admin: tab Resep → "Stok modifier" (lencana AKTIF/NONAKTIF, tombol aktifkan, editor aturan). **Tidak ada takaran bawaan**; isi dari data resmi dapur. Mengaktifkan berarti owner menyetujui semua aturan yang tersimpan; perubahan hanya berlaku untuk order yang dikirim setelahnya.
+
 ## API
 `GET /recipes`, `PUT /recipes/:productId`, `POST /recipes/:productId/confirm|unconfirm`, `GET /recipes/portions`, `GET/PUT /recipes/settings`, `GET /orders/:id/portion-offers`, `POST /orders/:id/send` (body opsional `usePortionItemIds`).
 
@@ -39,6 +45,6 @@ Tiap item refund punya pilihan nasib bahan (`disposition`), divalidasi server te
 
 ## Batas saat ini
 - Porsi hanya dipakai untuk **satu baris item utuh** (jika jumlah porsi tersedia ≥ jumlah item); tidak ada pemakaian sebagian.
-- Modifier belum memengaruhi stok.
+- Modifier memengaruhi stok **hanya bila fitur diaktifkan owner** (nonaktif bawaan; lihat bagian Stok modifier).
 - Pengiriman ke dapur butuh koneksi (seperti sebelumnya), jadi pemotongan stok tidak terjadi offline.
 - Resep belum dihitung ke HPP/laba; laporan stok tetap menampilkan saldo dan gerakan.
