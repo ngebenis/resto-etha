@@ -80,5 +80,5 @@ Kategori punya kolom `expense_group` (`FOOD` atau `PETTY_CASH`); dapat diatur le
 - Batas: JPEG/PNG/WebP/PDF, maks 3 MB per berkas, maks 3 berkas aktif per pengeluaran. Jenis diperiksa dari isi berkas (magic bytes), bukan hanya content-type.
 - Endpoint: `POST /expenses/:id/attachments` (`{id, filename, contentType, dataBase64}`, idempoten per `id`), `GET /expenses/:id/attachments` (metadata), `GET /expenses/attachments/:attId` (isi base64), `POST /expenses/attachments/:attId/remove` (`expense.approve`, alasan wajib). Unggah: pencatat pengeluaran atau pemegang `expense.approve`. Audit: `expense.attachment_added` / `expense.attachment_removed`.
 - Batas body JSON API dinaikkan ke 5 MB (`bootstrap.ts`).
-- POS: kolom "Foto bukti" di form (foto diperkecil di tablet ke JPEG sisi terpanjang 1600 px sebelum diunggah) dan tombol "Bukti (n)" di tiap pengeluaran. Belum ada tampilan lampiran di dashboard admin.
+- POS: kolom "Foto bukti" di form (foto diperkecil di tablet ke JPEG sisi terpanjang 1600 px sebelum diunggah) dan tombol "Bukti (n)" di tiap pengeluaran. Admin: tab "Pengeluaran" menampilkan daftar dan bukti (hanya lihat).
 - Lampiran dikirim online; belum masuk antrean offline (outbox). Jika gagal, pengeluaran tetap tersimpan dan bukti bisa ditambah lagi dari tombol Bukti.
