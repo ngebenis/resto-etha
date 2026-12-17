@@ -3,9 +3,10 @@ import { formatRupiah } from '@resto/shared';
 import { api, uuid } from '../lib/api';
 import { useApp } from '../lib/store';
 import { Modal, TextPrompt } from '../lib/ui';
+import { prepareFile } from '../lib/attach';
 
 interface Category { id: string; name: string; isActive: boolean; isSample: boolean; group: 'FOOD' | 'PETTY_CASH' }
-interface Expense { id: string; date: string; categoryName: string; description: string; amount: number; source: 'CASH_DRAWER' | 'OTHER'; receiptRef: string | null; status: string; rejectReason: string | null; voidReason: string | null; createdByName: string; approvedByName: string | null }
+interface Expense { id: string; date: string; categoryName: string; description: string; amount: number; source: 'CASH_DRAWER' | 'OTHER'; receiptRef: string | null; attachmentCount?: number; status: string; rejectReason: string | null; voidReason: string | null; createdByName: string; approvedByName: string | null }
 
 const STATUS: Record<string, [string, string]> = {
   PENDING_APPROVAL: ['Menunggu persetujuan', 'bg-amber-100 text-amber-900'], APPROVED: ['Disetujui', 'bg-emerald-100 text-emerald-900'],
@@ -23,6 +24,8 @@ export function ExpensesModal({ onClose }: { onClose: () => void }) {
   const [prompt, setPrompt] = useState<null | { kind: 'reject' | 'void'; id: string }>(null);
   const [f, setF] = useState({ categoryId: '', amount: '', description: '', source: 'CASH_DRAWER', date: '', receiptRef: '' });
   const [busy, setBusy] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
+  const [viewId, setViewId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -40,12 +43,18 @@ export function ExpensesModal({ onClose }: { onClose: () => void }) {
 
   const submit = async () => {
     setBusy(true);
+    const id = uuid();
     const ok = await act(() => api.post('/expenses', {
-      id: uuid(), categoryId: f.categoryId, amount, description: f.description.trim(), source: f.source,
+      id, categoryId: f.categoryId, amount, description: f.description.trim(), source: f.source,
       ...(f.source === 'OTHER' && f.date ? { date: f.date } : {}), ...(f.receiptRef.trim() ? { receiptRef: f.receiptRef.trim() } : {}),
     }), 'Pengeluaran dicatat');
+    if (ok && files.length) {
+      // Pengeluaran sudah tersimpan; kegagalan unggah bukti tidak membatalkannya, bukti bisa ditambah lagi dari daftar.
+      try { for (const file of files) await api.post(`/expenses/${id}/attachments`, { id: uuid(), ...(await prepareFile(file)) }); await load(); }
+      catch (e) { fail(e); notify('Pengeluaran tersimpan, tetapi bukti gagal diunggah. Tambahkan lagi lewat tombol Bukti.'); }
+    }
     setBusy(false);
-    if (ok) setF({ ...f, amount: '', description: '', receiptRef: '', date: '' });
+    if (ok) { setF({ ...f, amount: '', description: '', receiptRef: '', date: '' }); setFiles([]); }
   };
 
   return (
@@ -69,6 +78,11 @@ export function ExpensesModal({ onClose }: { onClose: () => void }) {
         </select>
         <input aria-label="Keterangan" className="col-span-2 rounded-lg border border-slate-300 p-2 md:col-span-1" placeholder="Keterangan (min. 3 huruf)" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
         <input aria-label="No. nota / bukti" className="rounded-lg border border-slate-300 p-2" placeholder="No. nota / bukti (opsional)" value={f.receiptRef} onChange={(e) => setF({ ...f, receiptRef: e.target.value })} />
+        <label className="col-span-2 flex flex-col text-sm text-slate-600 md:col-span-3">Foto nota / bukti (opsional, maks 3 berkas)
+          <input aria-label="Foto bukti" type="file" accept="image/*,application/pdf" multiple className="mt-1 rounded-lg border border-slate-300 p-2 text-base"
+            onChange={(e) => { setFiles(Array.from(e.target.files ?? []).slice(0, 3)); }} />
+          {files.length > 0 && <span className="mt-1 text-slate-500">{files.map((x) => x.name).join(', ')}</span>}
+        </label>
         {f.source === 'OTHER'
           ? <input aria-label="Tanggal" type="date" className="rounded-lg border border-slate-300 p-2" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
           : <span className="self-center text-sm text-slate-500">Tanggal: hari ini</span>}
@@ -95,6 +109,7 @@ export function ExpensesModal({ onClose }: { onClose: () => void }) {
               </div>
             </div>
             <strong className="tabular-nums">{formatRupiah(e.amount)}</strong>
+            <button className="btn btn-ghost !min-h-9 !px-3 text-sm" onClick={() => setViewId(e.id)}>Bukti{e.attachmentCount ? ` (${e.attachmentCount})` : ''}</button>
             {canApprove && e.status === 'PENDING_APPROVAL' && <>
               <button className="btn btn-primary !min-h-9 !px-3 text-sm" onClick={() => act(() => api.post(`/expenses/${e.id}/approve`), 'Pengeluaran disetujui')}>Setujui</button>
               <button className="btn btn-ghost !min-h-9 !px-3 text-sm" onClick={() => setPrompt({ kind: 'reject', id: e.id })}>Tolak</button>
@@ -105,6 +120,7 @@ export function ExpensesModal({ onClose }: { onClose: () => void }) {
       </ul>
 
       <NonCashSection canVoid={canApprove} />
+      {viewId && <AttachmentsModal expenseId={viewId} canRemove={canApprove} onClose={() => { setViewId(null); void load(); }} />}
 
       {prompt?.id === 'limit' && (
         <TextPrompt title="Batas persetujuan" label="Nominal batas (Rp), atau ketik 'off' untuk tanpa batas" confirmText="Simpan" minLength={1} initial={limit === null ? 'off' : String(limit)} onClose={() => setPrompt(null)}
@@ -177,5 +193,63 @@ function NonCashSection({ canVoid }: { canVoid: boolean }) {
       {voidId && <TextPrompt title="Batalkan catatan biaya" label="Alasan" confirmText="Batalkan" onClose={() => setVoidId(null)}
         onSubmit={async (reason) => { try { await api.post(`/non-cash-costs/${voidId}/void`, { reason }); notify('Catatan dibatalkan'); setVoidId(null); await load(); } catch (e) { fail(e); } }} />}
     </section>
+  );
+}
+
+interface Att { id: string; filename: string; contentType: string; sizeBytes: number; createdByName: string }
+
+/** Lihat, tambah, dan (approver) hapus lampiran bukti sebuah pengeluaran. */
+function AttachmentsModal({ expenseId, canRemove, onClose }: { expenseId: string; canRemove: boolean; onClose: () => void }) {
+  const { fail, notify } = useApp();
+  const [list, setList] = useState<Att[]>([]);
+  const [src, setSrc] = useState<Record<string, string>>({});
+  const [rm, setRm] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const l = await api.get<Att[]>(`/expenses/${expenseId}/attachments`);
+      setList(l);
+      for (const a of l) {
+        if (src[a.id]) continue;
+        const d = await api.get<{ contentType: string; dataBase64: string }>(`/expenses/attachments/${a.id}`);
+        setSrc((p) => ({ ...p, [a.id]: `data:${d.contentType};base64,${d.dataBase64}` }));
+      }
+    } catch (e) { fail(e); }
+  }, [expenseId, fail]);
+  useEffect(() => { void load(); }, [load]);
+
+  const add = async (file?: File) => {
+    if (!file) return;
+    setBusy(true);
+    try { await api.post(`/expenses/${expenseId}/attachments`, { id: uuid(), ...(await prepareFile(file)) }); notify('Bukti ditambahkan'); await load(); }
+    catch (e) { fail(e); }
+    setBusy(false);
+  };
+
+  return (
+    <Modal title="Bukti pengeluaran" onClose={onClose}>
+      {list.length === 0 && <p className="mb-3 text-slate-500">Belum ada bukti.</p>}
+      <ul className="mb-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+        {list.map((a) => (
+          <li key={a.id} className="rounded-xl border border-slate-200 p-2">
+            {a.contentType === 'application/pdf'
+              ? (src[a.id] ? <a className="text-blue-700 underline" href={src[a.id]} download={a.filename}>Unduh {a.filename}</a> : 'Memuat…')
+              : (src[a.id] ? <img src={src[a.id]} alt={a.filename} className="max-h-72 w-full rounded-lg object-contain" /> : 'Memuat…')}
+            <div className="mt-1 flex items-center text-sm text-slate-600">{a.filename} · {Math.round(a.sizeBytes / 1024)} KB · {a.createdByName}
+              {canRemove && <button className="btn btn-ghost !min-h-8 !px-2 ml-auto text-sm" onClick={() => setRm(a.id)}>Hapus</button>}
+            </div>
+          </li>
+        ))}
+      </ul>
+      {list.length < 3 && (
+        <label className="flex flex-col text-sm text-slate-600">Tambah bukti (foto/PDF)
+          <input aria-label="Tambah bukti" type="file" accept="image/*,application/pdf" disabled={busy} className="mt-1 rounded-lg border border-slate-300 p-2 text-base"
+            onChange={(e) => { void add(e.target.files?.[0]); e.target.value = ''; }} />
+        </label>
+      )}
+      {rm && <TextPrompt title="Hapus bukti" label="Alasan" confirmText="Hapus" onClose={() => setRm(null)}
+        onSubmit={async (reason) => { try { await api.post(`/expenses/attachments/${rm}/remove`, { reason }); notify('Bukti dihapus'); setRm(null); await load(); } catch (e) { fail(e); } }} />}
+    </Modal>
   );
 }

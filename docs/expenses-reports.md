@@ -16,7 +16,7 @@ Laporan dibaca langsung dari tabel transaksi sumber (tidak ada tabel agregat), s
 - Pengeluaran laci hanya bisa dibatalkan selama shift terkait masih terbuka (setelah ditutup, angka tutup kas sudah final).
 - Uang laci tidak boleh menjadi negatif (`INSUFFICIENT_CASH`); dicek dengan kunci baris shift sehingga dua pencatatan bersamaan tidak lolos bersamaan.
 - Semua aksi tercatat di audit log. Kirim ulang `id` yang sama aman (idempoten).
-- Bukti: hanya kolom teks `receiptRef` (no. nota). **Unggah lampiran belum ada.**
+- Bukti: kolom teks `receiptRef` (no. nota) **dan lampiran foto/PDF** (migrasi 0018, lihat bagian "Lampiran bukti").
 
 ## Definisi KPI (berlaku untuk dashboard dan semua laporan)
 
@@ -74,3 +74,11 @@ Kategori punya kolom `expense_group` (`FOOD` atau `PETTY_CASH`); dapat diatur le
 ## Ekspor CSV dan slip gaji
 - **CSV** (`GET /reports/:type/csv`, dashboard admin: tombol *Unduh CSV*; izin sama dengan PDF/Excel, payroll butuh `hr.view`): isi sama dengan PDF/Excel, UTF-8 dengan BOM agar terbaca di Excel. Angka mentah (uang = Rupiah bulat tanpa "Rp"), tanggal ISO. Laporan berbagian ditulis berurutan: judul bagian, header, baris, baris kosong. Sel teks yang diawali `=`, `+`, `-`, `@` diberi tanda petik di depan untuk mencegah injeksi rumus spreadsheet. Dipisah koma.
 - **Slip gaji** (`GET /reports/payroll/slip?employeeId&from&to`, izin `hr.view`; admin: Laporan → Gaji → *Unduh slip gaji (PDF)*): satu karyawan per periode, menurut **tanggal kerja** seperti laporan Gaji: ringkasan (hari kerja, setengah hari, upah, uang makan, bonus harian, bonus Sabtu/Minggu, bonus ekstra, total, sudah/belum dibayar), rincian harian, bonus tambahan, dan pembayaran pada periode. Setiap unduhan tercatat di audit log (`payslip.exported`). Dokumen rahasia. Tidak ada potongan, lembur, atau kasbon (keputusan owner), dan belum ada tanda tangan atau nomor slip.
+
+## Lampiran bukti (migrasi 0018)
+- Tabel `expense_attachments`: berkas disimpan sebagai `bytea` di PostgreSQL sehingga ikut backup. Hapus bersifat soft delete (alasan wajib, tercatat di audit).
+- Batas: JPEG/PNG/WebP/PDF, maks 3 MB per berkas, maks 3 berkas aktif per pengeluaran. Jenis diperiksa dari isi berkas (magic bytes), bukan hanya content-type.
+- Endpoint: `POST /expenses/:id/attachments` (`{id, filename, contentType, dataBase64}`, idempoten per `id`), `GET /expenses/:id/attachments` (metadata), `GET /expenses/attachments/:attId` (isi base64), `POST /expenses/attachments/:attId/remove` (`expense.approve`, alasan wajib). Unggah: pencatat pengeluaran atau pemegang `expense.approve`. Audit: `expense.attachment_added` / `expense.attachment_removed`.
+- Batas body JSON API dinaikkan ke 5 MB (`bootstrap.ts`).
+- POS: kolom "Foto bukti" di form (foto diperkecil di tablet ke JPEG sisi terpanjang 1600 px sebelum diunggah) dan tombol "Bukti (n)" di tiap pengeluaran. Belum ada tampilan lampiran di dashboard admin.
+- Lampiran dikirim online; belum masuk antrean offline (outbox). Jika gagal, pengeluaran tetap tersimpan dan bukti bisa ditambah lagi dari tombol Bukti.

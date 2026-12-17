@@ -16,7 +16,7 @@ export async function startApp(): Promise<INestApplication> {
 
 /** Bersihkan data transaksi & kembalikan master data ke kondisi seed. */
 export async function resetState() {
-  await pool.query(`TRUNCATE cash_outs, consignment_entries, consignment_vendors, non_cash_costs, cash_movements, bank_reconciliations, bank_entries, bank_accounts, recipes, ready_portions, attendance_days, extra_job_bonuses, payroll_payouts, employees, expenses, goods_receipt_items, goods_receipts, purchase_order_items, purchase_orders, suppliers, stock_opnames, stock_movements, inventory_balances, ingredient_units, ingredients, inventory_categories, print_jobs, printers, sync_operations, refund_items, refunds, payments, cash_sessions, kitchen_ticket_items, kitchen_tickets, order_table_history, order_events,
+  await pool.query(`TRUNCATE expense_attachments, cash_outs, consignment_entries, consignment_vendors, non_cash_costs, cash_movements, bank_reconciliations, bank_entries, bank_accounts, recipes, ready_portions, attendance_days, extra_job_bonuses, payroll_payouts, employees, expenses, goods_receipt_items, goods_receipts, purchase_order_items, purchase_orders, suppliers, stock_opnames, stock_movements, inventory_balances, ingredient_units, ingredients, inventory_categories, print_jobs, printers, sync_operations, refund_items, refunds, payments, cash_sessions, kitchen_ticket_items, kitchen_tickets, order_table_history, order_events,
     order_item_modifiers, order_items, orders, order_counters, audit_logs, refresh_tokens RESTART IDENTITY CASCADE`);
   await pool.query(`UPDATE stores SET expense_approval_limit=NULL, ready_portion_hold_minutes=30`);
   await pool.query(`UPDATE dining_tables SET status='EMPTY'`);

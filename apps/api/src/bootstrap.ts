@@ -1,12 +1,14 @@
 import { INestApplication, ValidationPipe } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
+import { NestExpressApplication } from "@nestjs/platform-express";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import { AppModule } from "./app.module";
 import { loadConfig } from "./config";
 
 export async function createApp(): Promise<INestApplication> {
   const cfg = loadConfig();
-  const app = await NestFactory.create(AppModule, {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    bodyParser: false,
     logger: cfg.nodeEnv === "test" ? ["error"] : ["log", "warn", "error"],
   });
   const http = app.getHttpAdapter().getInstance() as {
@@ -30,6 +32,9 @@ export async function createApp(): Promise<INestApplication> {
       next();
     },
   );
+  // Lampiran bukti dikirim sebagai base64 (maks 3 MB per berkas => ~4 MB JSON).
+  app.useBodyParser("json", { limit: "5mb" });
+  app.useBodyParser("urlencoded", { extended: true, limit: "100kb" });
   app.setGlobalPrefix("api/v1");
   app.enableCors({ origin: cfg.corsOrigins, credentials: true });
   app.useGlobalPipes(

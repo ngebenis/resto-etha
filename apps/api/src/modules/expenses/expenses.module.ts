@@ -5,10 +5,11 @@ import { PoolClient } from 'pg';
 import { assertDrawerCash } from '../../common/cash';
 import { AuditService } from '../../common/audit.service';
 import { isValidDate } from '../../common/dates';
-import { badRequest, conflict, notFound } from '../../common/errors';
+import { badRequest, conflict, forbidden, notFound } from '../../common/errors';
 import { Actor, CurrentActor, RequirePermissions, hasPerm } from '../../common/request-context';
 import { DbService } from '../../db/db.service';
 
+const ATT_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
 class CategoryDto {
   @IsString() @MinLength(1) @MaxLength(60) name!: string;
   @IsOptional() @IsIn(['FOOD', 'PETTY_CASH']) group?: 'FOOD' | 'PETTY_CASH';
@@ -29,16 +30,35 @@ class CreateExpenseDto {
   @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) date?: string;
   @IsOptional() @IsString() @MaxLength(100) receiptRef?: string;
 }
+class AttachmentDto {
+  @IsUUID() id!: string;
+  @IsString() @MinLength(1) @MaxLength(120) filename!: string;
+  @IsIn(ATT_TYPES) contentType!: string;
+  @IsString() @MinLength(8) dataBase64!: string;
+}
 class ReasonDto { @IsString() @MinLength(3) @MaxLength(200) reason!: string; }
 class SettingsDto {
   /** null = tanpa persetujuan. */
   @ValidateIf((o: SettingsDto) => o.approvalLimit !== null) @Type(() => Number) @IsInt() @Min(0) approvalLimit!: number | null;
 }
 
+const ATT_MAX_BYTES = 3 * 1024 * 1024;
+const ATT_MAX_COUNT = 3;
+
+/** Cek tanda tangan berkas (magic bytes) agar content-type tidak bisa dipalsukan. */
+export function sniffType(b: Buffer): string | null {
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (b.length >= 12 && b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  if (b.length >= 5 && b.subarray(0, 5).toString('latin1') === '%PDF-') return 'application/pdf';
+  return null;
+}
+
 const EXP_SQL = `
   SELECT e.id, e.expense_date::text AS "date", e.category_id AS "categoryId", c.name AS "categoryName", e.description, e.amount, e.source, e.cash_session_id AS "cashSessionId",
          e.receipt_ref AS "receiptRef", e.status, e.reject_reason AS "rejectReason", e.void_reason AS "voidReason", e.created_at AS "createdAt",
-         u.full_name AS "createdByName", ap.full_name AS "approvedByName"
+         u.full_name AS "createdByName", ap.full_name AS "approvedByName",
+         (SELECT count(*)::int FROM expense_attachments x WHERE x.expense_id=e.id AND x.removed_at IS NULL) AS "attachmentCount"
     FROM expenses e JOIN expense_categories c ON c.id=e.category_id JOIN users u ON u.id=e.created_by LEFT JOIN users ap ON ap.id=e.approved_by`;
 
 @Injectable()
@@ -82,6 +102,65 @@ export class ExpensesService {
       await this.audit.log(a, a.storeId, 'expense.created', 'expense', dto.id, { amount: dto.amount, source: dto.source, categoryId: dto.categoryId, status, date }, c);
     });
     return this.get(a, dto.id);
+  }
+
+  private async visible(c: PoolClient, a: Actor, id: string) {
+    const e = (await c.query<{ created_by: string }>('SELECT created_by FROM expenses WHERE id=$1 AND store_id=$2 FOR UPDATE', [id, a.storeId])).rows[0];
+    if (!e) throw notFound('Pengeluaran');
+    return e;
+  }
+
+  async listAttachments(a: Actor, id: string) {
+    await this.get(a, id);
+    return (await this.db.query(
+      `SELECT x.id, x.filename, x.content_type AS "contentType", x.size_bytes AS "sizeBytes", x.created_at AS "createdAt", u.full_name AS "createdByName"
+         FROM expense_attachments x JOIN users u ON u.id=x.created_by WHERE x.expense_id=$1 AND x.store_id=$2 AND x.removed_at IS NULL ORDER BY x.created_at`, [id, a.storeId])).rows;
+  }
+
+  async addAttachment(a: Actor, id: string, dto: AttachmentDto) {
+    const b64 = dto.dataBase64.replace(/^data:[^;]+;base64,/, '');
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) throw badRequest('VALIDATION_ERROR', 'Data lampiran bukan base64 yang valid');
+    const buf = Buffer.from(b64, 'base64');
+    if (buf.length === 0) throw badRequest('VALIDATION_ERROR', 'Lampiran kosong');
+    if (buf.length > ATT_MAX_BYTES) throw badRequest('ATTACHMENT_TOO_LARGE', 'Lampiran maksimal 3 MB');
+    const real = sniffType(buf);
+    if (!real || real !== dto.contentType) throw badRequest('ATTACHMENT_TYPE_INVALID', 'Isi berkas tidak sesuai jenis yang dinyatakan (hanya JPEG, PNG, WebP, PDF)');
+    await this.db.tx(async (c) => {
+      const e = await this.visible(c, a, id);
+      if (e.created_by !== a.id && !hasPerm(a, 'expense.approve')) throw forbidden('Hanya pencatat atau approver yang boleh melampirkan bukti');
+      const prev = (await c.query<{ expense_id: string }>('SELECT expense_id FROM expense_attachments WHERE id=$1', [dto.id])).rows[0];
+      if (prev) {
+        if (prev.expense_id !== id) throw conflict('ATTACHMENT_ID_USED', 'ID lampiran sudah dipakai');
+        return; // kirim ulang
+      }
+      const n = (await c.query<{ n: number }>('SELECT count(*)::int AS n FROM expense_attachments WHERE expense_id=$1 AND removed_at IS NULL', [id])).rows[0].n;
+      if (n >= ATT_MAX_COUNT) throw conflict('ATTACHMENT_LIMIT', `Maksimal ${ATT_MAX_COUNT} lampiran per pengeluaran`);
+      await c.query(
+        `INSERT INTO expense_attachments(id, store_id, expense_id, filename, content_type, size_bytes, data, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [dto.id, a.storeId, id, dto.filename.trim().slice(0, 120), real, buf.length, buf, a.id]);
+      await this.audit.log(a, a.storeId, 'expense.attachment_added', 'expense', id, { attachmentId: dto.id, contentType: real, sizeBytes: buf.length }, c);
+    });
+    return this.listAttachments(a, id);
+  }
+
+  async getAttachment(a: Actor, attId: string) {
+    const r = (await this.db.query<{ filename: string; content_type: string; data: Buffer }>(
+      'SELECT filename, content_type, data FROM expense_attachments WHERE id=$1 AND store_id=$2 AND removed_at IS NULL', [attId, a.storeId])).rows[0];
+    if (!r) throw notFound('Lampiran');
+    return { filename: r.filename, contentType: r.content_type, dataBase64: r.data.toString('base64') };
+  }
+
+  async removeAttachment(a: Actor, attId: string, dto: ReasonDto) {
+    const expenseId = await this.db.tx(async (c) => {
+      const r = (await c.query<{ expense_id: string; removed_at: string | null }>('SELECT expense_id, removed_at FROM expense_attachments WHERE id=$1 AND store_id=$2 FOR UPDATE', [attId, a.storeId])).rows[0];
+      if (!r) throw notFound('Lampiran');
+      if (!r.removed_at) {
+        await c.query('UPDATE expense_attachments SET removed_at=now(), removed_by=$2, remove_reason=$3 WHERE id=$1', [attId, a.id, dto.reason.trim()]);
+        await this.audit.log(a, a.storeId, 'expense.attachment_removed', 'expense', r.expense_id, { attachmentId: attId, reason: dto.reason }, c);
+      }
+      return r.expense_id;
+    });
+    return this.listAttachments(a, expenseId);
   }
 
   private async lock(c: PoolClient, a: Actor, id: string) {
@@ -193,6 +272,14 @@ export class ExpensesController {
   }
   @Post() @HttpCode(200) @RequirePermissions('expense.create')
   create(@CurrentActor() a: Actor, @Body() dto: CreateExpenseDto) { return this.svc.create(a, dto); }
+  @Get('attachments/:attId') @RequirePermissions('expense.create')
+  attachment(@CurrentActor() a: Actor, @Param('attId', ParseUUIDPipe) attId: string) { return this.svc.getAttachment(a, attId); }
+  @Post('attachments/:attId/remove') @HttpCode(200) @RequirePermissions('expense.approve')
+  removeAtt(@CurrentActor() a: Actor, @Param('attId', ParseUUIDPipe) attId: string, @Body() dto: ReasonDto) { return this.svc.removeAttachment(a, attId, dto); }
+  @Get(':id/attachments') @RequirePermissions('expense.create')
+  attachments(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) { return this.svc.listAttachments(a, id); }
+  @Post(':id/attachments') @HttpCode(200) @RequirePermissions('expense.create')
+  addAtt(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() dto: AttachmentDto) { return this.svc.addAttachment(a, id, dto); }
   @Post(':id/approve') @HttpCode(200) @RequirePermissions('expense.approve')
   approve(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) { return this.svc.approve(a, id); }
   @Post(':id/reject') @HttpCode(200) @RequirePermissions('expense.approve')
