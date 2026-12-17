@@ -21,6 +21,15 @@ Migrasi `0010_recipes`. Tabel: `recipes`, `recipe_items`, `item_consumptions`, `
 
 Batas waktu dihitung dari saat item **ditandai matang** di dapur, bukan saat dibatalkan. Pengaturan: `GET/PUT /recipes/settings` (`readyPortionHoldMinutes`, 0–1440; 0 = tidak dipakai ulang; ubah butuh `inventory.approve`, tercatat di audit). Perubahan berlaku untuk pembatalan berikutnya.
 
+## Refund setelah bayar (migrasi 0020)
+Tiap item refund punya pilihan nasib bahan (`disposition`), divalidasi server terhadap status dapur; kosong = server memilih otomatis.
+| Status dapur saat refund | Pilihan yang boleh | Bawaan |
+|---|---|---|
+| Belum diolah (NEW/PREPARING) | `RESTOCK`, `WASTE` | `RESTOCK`: bahan kembali sebanding jumlah refund (`SALE_RETURN`) |
+| Matang, belum disajikan (READY) | `READY_PORTION`, `WASTE` | `READY_PORTION`: masuk daftar porsi siap saji (batas waktu pengaturan; 0 = dicatat terbuang) |
+| Sudah disajikan (SERVED) | `WASTE` saja | `WASTE`: **tidak dioper ke pelanggan lain** (keamanan pangan) |
+`WASTE` tidak membuat gerakan stok baru karena stok sudah terpotong saat dikirim ke dapur; dicatat di `refund_items.disposition` dan audit (`recipe.cooked_item_wasted`, `via: refund`). Pilihan yang tidak diizinkan ditolak `INVALID_DISPOSITION`. Item tanpa resep terkonfirmasi: disposisi `NONE`, tanpa efek stok. POS: dialog refund menampilkan pilihan per item. Refund yang dikirim ulang tidak mengembalikan stok dua kali (idempoten per `id` refund).
+
 ## API
 `GET /recipes`, `PUT /recipes/:productId`, `POST /recipes/:productId/confirm|unconfirm`, `GET /recipes/portions`, `GET/PUT /recipes/settings`, `GET /orders/:id/portion-offers`, `POST /orders/:id/send` (body opsional `usePortionItemIds`).
 
@@ -31,6 +40,5 @@ Batas waktu dihitung dari saat item **ditandai matang** di dapur, bukan saat dib
 ## Batas saat ini
 - Porsi hanya dipakai untuk **satu baris item utuh** (jika jumlah porsi tersedia ≥ jumlah item); tidak ada pemakaian sebagian.
 - Modifier belum memengaruhi stok.
-- Refund item yang sudah disajikan tidak mengembalikan stok.
 - Pengiriman ke dapur butuh koneksi (seperti sebelumnya), jadi pemotongan stok tidak terjadi offline.
 - Resep belum dihitung ke HPP/laba; laporan stok tetap menampilkan saldo dan gerakan.

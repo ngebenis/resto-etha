@@ -20,7 +20,7 @@
 Persetujuan = pelaku yang berizin `approve` (dicatat sebagai `approved_by`). Belum ada alur dua orang (usul → setuju) dan belum ada ambang nominal.
 
 ## SENGAJA BELUM ADA (menunggu keputusan owner — CLAUDE.md §5.10–5.11)
-- **Resep/BOM dan pengurangan stok otomatis saat penjualan.** Penjualan **tidak** mengurangi stok. Perlu diputuskan: kapan stok berkurang (saat kirim ke dapur? saat bayar?), dan bagaimana stok kembali saat void/refund. Perlu juga data resmi takaran per menu — tidak saya karang.
+- **Resep/BOM dan pengurangan stok otomatis saat penjualan.** (Sudah ada, lihat `docs/recipes.md`; paragraf ini usang.) Perlu diputuskan: kapan stok berkurang (saat kirim ke dapur? saat bayar?), dan bagaimana stok kembali saat void/refund. Perlu juga data resmi takaran per menu — tidak saya karang.
 - **Valuasi stok** (metode biaya: rata-rata bergerak/FIFO) dan laporan nilai stok. Biaya per satuan dasar hanya dicatat pada movement penerimaan.
 - Pembelian: tidak ada pembayaran/utang supplier, pajak/diskon PO, dan penerimaan di atas jumlah pesanan.
 - UI: modal di POS (tombol **Stok**) untuk tablet/gudang; belum ada admin dashboard terpisah. Belum ada impor Excel.

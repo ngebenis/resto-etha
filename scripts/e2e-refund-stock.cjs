@@ -1,0 +1,55 @@
+/* E2E dialog refund dengan pilihan nasib bahan. API (:3000) + POS (:5173), DB segar. Data disiapkan via API. */
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const API = process.env.API_URL || 'http://localhost:3000/api/v1';
+const POS = process.env.POS_URL || 'http://localhost:5173';
+const call = async (t, m, p, b) => (await fetch(API + p, { method: m, headers: { 'content-type': 'application/json', ...(t ? { authorization: `Bearer ${t}` } : {}) }, body: b ? JSON.stringify(b) : undefined })).json();
+const login = async (u, p) => (await call(null, 'POST', '/auth/login', { username: u, password: p, deviceId: crypto.randomUUID(), deviceName: 'e2e', deviceKind: 'POS' })).data.accessToken;
+(async () => {
+  let step = 0; const log = (m) => console.log(`✓ ${++step}. ${m}`);
+  const mgr = await login('manager', 'demo123'); const kasir = await login('kasir', 'demo123'); const dapur = await login('dapur', 'demo123');
+  const cat = (await call(kasir, 'GET', '/menu/catalog')).data;
+  const prod = (n) => cat.products.find((p) => p.name === n).id;
+  const tables = (await call(kasir, 'GET', '/tables')).data;
+  const ing = (await call(mgr, 'POST', '/inventory/ingredients', { name: 'Cumi e2e', baseUnit: 'g' })).data;
+  await call(mgr, 'POST', '/inventory/opname', { id: crypto.randomUUID(), note: 'awal', lines: [{ ingredientId: ing.id, countedQuantity: 5000 }] });
+  await call(mgr, 'PUT', `/recipes/${prod('Cumi Saus Padang')}`, { items: [{ ingredientId: ing.id, quantity: 200 }] });
+  await call(mgr, 'POST', `/recipes/${prod('Cumi Saus Padang')}/confirm`);
+  const orderId = crypto.randomUUID(); const itemId = crypto.randomUUID();
+  await call(kasir, 'POST', '/orders', { id: orderId, tableId: tables[2].id });
+  await call(kasir, 'POST', `/orders/${orderId}/items`, { items: [{ id: itemId, productId: prod('Cumi Saus Padang'), quantity: 2 }] });
+  await call(kasir, 'POST', `/orders/${orderId}/send`);
+  const ord = (await call(kasir, 'GET', `/orders/${orderId}`)).data;
+  const tk = (await call(dapur, 'GET', '/kitchen/tickets')).data;
+  const kid = JSON.stringify(tk).match(/"id":"([0-9a-f-]{36})","orderItemId":"/)?.[1];
+  for (const st of ['PREPARING', 'READY']) await call(dapur, 'PATCH', `/kitchen/items/${kid}/status`, { status: st });
+  const total = (await call(kasir, 'POST', `/orders/${orderId}/checkout`)).data.total;
+  await call(kasir, 'POST', '/cash-sessions/open', { openingCash: 0 });
+  await call(kasir, 'POST', '/payments', { id: crypto.randomUUID(), orderId, method: 'CASH', tenderedAmount: total });
+  await call(mgr, 'POST', '/cash-sessions/open', { openingCash: 1000000 });
+  const browser = await chromium.launch();
+  try {
+    const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true })).newPage();
+    page.on('pageerror', (e) => console.error('PAGEERROR', e));
+    page.on('dialog', (d) => d.accept());
+    await page.goto(POS);
+    await page.getByPlaceholder('Username').fill('manager'); await page.getByPlaceholder('Password').fill('demo123');
+    await page.getByRole('button', { name: 'Masuk', exact: true }).click();
+    await page.getByRole('button', { name: 'Riwayat' }).click();
+    await page.getByText(`#${ord.orderNo}`).click();
+    await page.getByRole('button', { name: /Refund \/ koreksi/ }).click();
+    await page.getByRole('button', { name: '+', exact: true }).first().click();
+    const sel = page.getByLabel('Nasib bahan Cumi Saus Padang');
+    const opts = await sel.locator('option').allTextContents();
+    assert.deepEqual(opts, ['Porsi siap saji (untuk pesanan berikutnya)', 'Terbuang']);
+    log('item matang (READY): pilihan Porsi siap saji / Terbuang; tidak ada Kembalikan ke stok');
+    await page.getByPlaceholder('Alasan refund (wajib)').fill('Pelanggan batal');
+    await page.getByRole('button', { name: 'Proses refund' }).click();
+    await page.getByText(/Refund .* tercatat/).waitFor();
+    log('refund diproses dengan pilihan bawaan (porsi siap saji)');
+    const portions = (await call(mgr, 'GET', '/recipes/portions')).data;
+    assert.equal(portions.filter((p) => p.productName === 'Cumi Saus Padang' && p.status === 'HELD').length, 1);
+    log('porsi siap saji terbentuk di server');
+  } finally { await browser.close(); }
+})().catch((e) => { console.error(e); process.exit(1); });

@@ -5,11 +5,21 @@ import { api, uuid } from '../lib/api';
 import { useApp } from '../lib/store';
 import { Modal } from '../lib/ui';
 
+type Disp = 'RESTOCK' | 'READY_PORTION' | 'WASTE';
+const DISP_LABEL: Record<Disp, string> = { RESTOCK: 'Kembalikan ke stok', READY_PORTION: 'Porsi siap saji (untuk pesanan berikutnya)', WASTE: 'Terbuang' };
+/** Pilihan yang diizinkan menurut status dapur (aturan yang sama divalidasi server). Item yang sudah disajikan tidak dioper ke pelanggan lain. */
+function dispOptions(k: string | null): Disp[] {
+  if (k === null || k === 'NEW' || k === 'PREPARING') return ['RESTOCK', 'WASTE'];
+  if (k === 'READY') return ['READY_PORTION', 'WASTE'];
+  return ['WASTE'];
+}
+
 export function RefundModal({ order, onClose, onDone }: { order: Order; onClose: () => void; onDone: () => void }) {
   const { fail, notify } = useApp();
   const items = order.items.filter((i) => i.status !== 'CANCELLED');
   const method = order.payments.find((p) => p.status === 'VERIFIED')?.method;
   const [qty, setQty] = useState<Record<string, number>>({});
+  const [disp, setDisp] = useState<Record<string, Disp>>({});
   const [reason, setReason] = useState('');
   const [reference, setReference] = useState('');
   const [busy, setBusy] = useState(false);
@@ -24,7 +34,7 @@ export function RefundModal({ order, onClose, onDone }: { order: Order; onClose:
   const submit = async () => {
     setBusy(true);
     try {
-      await api.post(`/orders/${order.id}/refunds`, { id: refundId, items: picked.map((i) => ({ orderItemId: i.id, quantity: qty[i.id] })), reason: reason.trim(), reference: reference.trim() || undefined });
+      await api.post(`/orders/${order.id}/refunds`, { id: refundId, items: picked.map((i) => ({ orderItemId: i.id, quantity: qty[i.id], ...(i.status === 'SENT' ? { disposition: disp[i.id] ?? dispOptions(i.kitchenStatus)[0] } : {}) })), reason: reason.trim(), reference: reference.trim() || undefined });
       notify(`Refund ${formatRupiah(preview)} tercatat`);
       onDone();
     } catch (e) { fail(e); } finally { setBusy(false); }
@@ -48,6 +58,10 @@ export function RefundModal({ order, onClose, onDone }: { order: Order; onClose:
                   <button className="btn btn-ghost !min-h-10 !px-4" disabled={q >= left} onClick={() => setQty({ ...qty, [i.id]: q + 1 })}>+</button>
                 </div>
               ) : <span className="text-slate-500">Sudah habis di-refund</span>}
+              {q > 0 && i.status === 'SENT' && (
+                <select aria-label={`Nasib bahan ${i.name}`} className="rounded-lg border border-slate-300 p-2 text-sm" value={disp[i.id] ?? dispOptions(i.kitchenStatus)[0]} onChange={(e) => setDisp({ ...disp, [i.id]: e.target.value as Disp })}>
+                  {dispOptions(i.kitchenStatus).map((d) => <option key={d} value={d}>{DISP_LABEL[d]}</option>)}
+                </select>)}
             </li>
           );
         })}

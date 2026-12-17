@@ -143,6 +143,45 @@ export class RecipeStockService {
     }
     await this.audit.log(a, a.storeId, 'recipe.stock_returned', 'order_item', item.id, { quantity: item.quantity }, c);
   }
+
+  /**
+   * Item di-refund setelah bayar. `disposition` sudah divalidasi pemanggil terhadap status dapur.
+   * RESTOCK: bahan kembali sebanding jumlah yang di-refund. READY_PORTION: porsi matang ditahan sesuai batas waktu.
+   * WASTE: stok sudah terpotong saat dikirim ke dapur, jadi hanya dicatat (tidak ada gerakan baru agar tidak terpotong dua kali).
+   */
+  async applyRefundDisposition(c: PoolClient, a: Actor, it: { id: string; productId: string; itemQuantity: number; quantity: number; disposition: 'RESTOCK' | 'READY_PORTION' | 'WASTE'; readyAt: string | null }) {
+    if (it.disposition === 'RESTOCK') {
+      const cons = (await c.query<{ ingredient_id: string; deducted: number; returned: number }>(
+        'SELECT ingredient_id, deducted, returned FROM item_consumptions WHERE order_item_id=$1 FOR UPDATE', [it.id])).rows;
+      for (const l of cons) {
+        const share = Math.round((l.deducted * it.quantity / it.itemQuantity) * 1000) / 1000;
+        const back = Math.min(share, Math.round((l.deducted - l.returned) * 1000) / 1000);
+        if (back <= 0) continue;
+        await applyMovement(c, { storeId: a.storeId, ingredientId: l.ingredient_id, kind: 'SALE_RETURN', delta: back, reason: 'Refund: item belum diolah, bahan kembali ke stok', refType: 'order_item', refId: it.id, by: a.id });
+        await c.query('UPDATE item_consumptions SET returned = returned + $3 WHERE order_item_id=$1 AND ingredient_id=$2', [it.id, l.ingredient_id, back]);
+      }
+      await this.audit.log(a, a.storeId, 'recipe.refund_restocked', 'order_item', it.id, { quantity: it.quantity }, c);
+      return 'RESTOCK';
+    }
+    if (it.disposition === 'READY_PORTION') {
+      const hold = await this.holdMinutes(c, a.storeId);
+      const ex = (await c.query<{ id: string; status: string }>('SELECT id, status FROM ready_portions WHERE source_order_item_id=$1 FOR UPDATE', [it.id])).rows[0];
+      if (hold > 0 && !ex) {
+        const p = (await c.query<{ id: string }>(
+          `INSERT INTO ready_portions(store_id, product_id, source_order_item_id, quantity, remaining, ready_at, expires_at, status)
+           VALUES ($1,$2,$3,$4,$4,$5::timestamptz, $5::timestamptz + make_interval(mins => $6),
+                   CASE WHEN $5::timestamptz + make_interval(mins => $6) > now() THEN 'HELD' ELSE 'EXPIRED' END) RETURNING id`,
+          [a.storeId, it.productId, it.id, it.quantity, it.readyAt ?? new Date().toISOString(), hold])).rows[0];
+        await this.audit.log(a, a.storeId, 'recipe.portion_created', 'ready_portion', p.id, { orderItemId: it.id, quantity: it.quantity, holdMinutes: hold, via: 'refund' }, c);
+        return 'READY_PORTION';
+      }
+      // Batas waktu 0 atau porsi item ini sudah pernah dibuat: dicatat terbuang.
+      await this.audit.log(a, a.storeId, 'recipe.cooked_item_wasted', 'order_item', it.id, { quantity: it.quantity, via: 'refund' }, c);
+      return 'WASTE';
+    }
+    await this.audit.log(a, a.storeId, 'recipe.cooked_item_wasted', 'order_item', it.id, { quantity: it.quantity, via: 'refund' }, c);
+    return 'WASTE';
+  }
 }
 
 const RECIPE_SQL = `
