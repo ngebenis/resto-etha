@@ -86,4 +86,4 @@ Kategori punya kolom `expense_group` (`FOOD` atau `PETTY_CASH`); dapat diatur le
 
 ## Ekspor dari aplikasi POS / APK
 
-Modal Laporan di POS punya tombol **PDF / Excel / CSV** (izin `report.view`, payroll `hr.view`; endpoint sama dengan admin). Di browser file diunduh biasa. Di APK (Capacitor) file ditulis ke cache aplikasi lewat `@capacitor/filesystem` lalu dibuka lewat lembar Bagikan Android (`@capacitor/share`) untuk disimpan/dikirim. Setelah `npm install`, jalankan `npx cap sync android` sebelum membangun APK. Jalur APK belum diuji di tablet nyata; jalur browser diuji `scripts/e2e-pos-export.cjs`.
+Tab Gaji di POS juga punya tombol **Slip PDF** per karyawan (`hr.view`). Modal Laporan di POS punya tombol **PDF / Excel / CSV** (izin `report.view`, payroll `hr.view`; endpoint sama dengan admin). Di browser file diunduh biasa. Di APK (Capacitor) file ditulis ke cache aplikasi lewat `@capacitor/filesystem` lalu dibuka lewat lembar Bagikan Android (`@capacitor/share`) untuk disimpan/dikirim. Setelah `npm install`, jalankan `npx cap sync android` sebelum membangun APK. Jalur APK belum diuji di tablet nyata; jalur browser diuji `scripts/e2e-pos-export.cjs`.

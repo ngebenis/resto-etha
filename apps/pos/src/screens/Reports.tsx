@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { formatRupiah } from '@resto/shared';
 import { api } from '../lib/api';
 import { useApp } from '../lib/store';
@@ -20,7 +20,7 @@ const shift = (d: string, n: number) => { const x = new Date(`${d}T00:00:00Z`); 
 const rp = (v: unknown) => formatRupiah(Number(v));
 const dt = (v: unknown) => (v ? new Date(String(v)).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'short', timeStyle: 'short' }) : '—');
 
-type Col = [string, string, ((v: unknown, r: Row) => string)?];
+type Col = [string, string, ((v: unknown, r: Row) => ReactNode)?];
 function Table({ cols, rows, foot }: { cols: Col[]; rows: Row[]; foot?: Row }) {
   if (!rows.length) return <p className="p-3 text-slate-500">Tidak ada data pada periode ini.</p>;
   return (
@@ -45,7 +45,7 @@ export function ReportsModal({ onClose }: { onClose: () => void }) {
   const [by, setBy] = useState<'product' | 'category'>('product');
   const [data, setData] = useState<Rep | null>(null);
   const [loading, setLoading] = useState(false);
-  const [exporting, setExporting] = useState<ExportFormat | null>(null);
+  const [exporting, setExporting] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -64,6 +64,17 @@ export function ReportsModal({ onClose }: { onClose: () => void }) {
       await saveFile(r.filename, r.dataBase64, EXPORT_MIME[fmt]);
     } catch (e) {
       if (e instanceof Error && /cancel|dismiss/i.test(e.message)) return; // pengguna menutup lembar Bagikan
+      fail(e);
+    } finally { setExporting(null); }
+  };
+
+  const slip = async (employeeId: string) => {
+    setExporting(`slip-${employeeId}`);
+    try {
+      const r = await api.get<{ filename: string; dataBase64: string }>(`/reports/payroll/slip?employeeId=${employeeId}&from=${from}&to=${to}`);
+      await saveFile(r.filename, r.dataBase64, EXPORT_MIME.pdf);
+    } catch (e) {
+      if (e instanceof Error && /cancel|dismiss/i.test(e.message)) return;
       fail(e);
     } finally { setExporting(null); }
   };
@@ -105,7 +116,7 @@ export function ReportsModal({ onClose }: { onClose: () => void }) {
             <p className="mt-2 text-xs text-slate-500">{data.note}</p>
           </>}
           {tab === 'payroll' && <>
-            <Table rows={rows} foot={data.totals} cols={[['name', 'Karyawan'], ['days', 'Hari'], ['wage', 'Upah', rp], ['meal', 'Uang makan', rp], ['dailyBonus', 'Bonus harian', rp], ['weekend', 'Bonus Sabtu/Minggu', rp], ['extra', 'Bonus ekstra', rp], ['total', 'Total', rp], ['paid', 'Dibayar', rp], ['unpaid', 'Belum dibayar', rp]]} />
+            <Table rows={rows} foot={data.totals} cols={[['name', 'Karyawan'], ['days', 'Hari'], ['wage', 'Upah', rp], ['meal', 'Uang makan', rp], ['dailyBonus', 'Bonus harian', rp], ['weekend', 'Bonus Sabtu/Minggu', rp], ['extra', 'Bonus ekstra', rp], ['total', 'Total', rp], ['paid', 'Dibayar', rp], ['unpaid', 'Belum dibayar', rp], ['employeeId', 'Slip', (v) => <button className="btn btn-ghost !min-h-9 text-xs" disabled={exporting !== null} onClick={() => void slip(String(v))}>{exporting === `slip-${String(v)}` ? 'Menyiapkan…' : 'Slip PDF'}</button>]]} />
             {data.payoutsByPaidDate != null && <p className="mt-2 text-sm text-slate-600">Kas keluar untuk upah pada periode ini (menurut tanggal bayar): laci {rp((data.payoutsByPaidDate as Row).fromDrawer)} · sumber lain {rp((data.payoutsByPaidDate as Row).fromOther)}</p>}
             <p className="mt-1 text-xs text-slate-500">{data.note}</p>
           </>}
