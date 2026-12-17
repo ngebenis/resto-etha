@@ -49,7 +49,8 @@ export function Reports() {
   const [by, setBy] = useState<'product' | 'category'>('product');
   const [data, setData] = useState<Rep | null>(null);
   const [loading, setLoading] = useState(false);
-  const [exporting, setExporting] = useState<'pdf' | 'xlsx' | null>(null);
+  const [exporting, setExporting] = useState<'pdf' | 'xlsx' | 'csv' | 'slip' | null>(null);
+  const [slipEmp, setSlipEmp] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -61,12 +62,19 @@ export function Reports() {
   useEffect(() => { void load(); }, [load]);
 
   const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-  const exportFile = async (fmt: 'pdf' | 'xlsx') => {
+  const exportFile = async (fmt: 'pdf' | 'xlsx' | 'csv') => {
     setExporting(fmt);
     try {
       const q = tab === 'dashboard' ? `?date=${to}` : `?from=${from}&to=${to}${tab === 'products' ? `&by=${by}` : ''}`;
       const r = await api.get<{ filename: string; dataBase64: string }>(`/reports/${tab}/${fmt}${q}`);
-      saveBase64(r.filename, r.dataBase64, fmt === 'pdf' ? 'application/pdf' : XLSX_MIME);
+      saveBase64(r.filename, r.dataBase64, fmt === 'pdf' ? 'application/pdf' : fmt === 'csv' ? 'text/csv;charset=utf-8' : XLSX_MIME);
+    } catch (e) { fail(e); } finally { setExporting(null); }
+  };
+  const downloadSlip = async () => {
+    setExporting('slip');
+    try {
+      const r = await api.get<{ filename: string; dataBase64: string }>(`/reports/payroll/slip?employeeId=${slipEmp}&from=${from}&to=${to}`);
+      saveBase64(r.filename, r.dataBase64, 'application/pdf');
     } catch (e) { fail(e); } finally { setExporting(null); }
   };
 
@@ -84,6 +92,7 @@ export function Reports() {
         {loading && <span className="text-slate-500">Memuat…</span>}
         <span className="ml-auto flex gap-2">
           <button className="btn btn-ghost !min-h-10" disabled={loading || !!exporting || !data} onClick={() => void exportFile('xlsx')}>{exporting === 'xlsx' ? 'Membuat Excel…' : 'Unduh Excel'}</button>
+          <button className="btn btn-ghost !min-h-10" disabled={loading || !!exporting || !data} onClick={() => void exportFile('csv')}>{exporting === 'csv' ? 'Membuat CSV…' : 'Unduh CSV'}</button>
           <button className="btn btn-ghost !min-h-10" disabled={loading || !!exporting || !data} onClick={() => void exportFile('pdf')}>{exporting === 'pdf' ? 'Membuat PDF…' : 'Unduh PDF'}</button>
         </span>
       </div>
@@ -115,6 +124,11 @@ export function Reports() {
           </>}
           {tab === 'payroll' && <>
             <Table rows={rows} foot={data.totals} cols={[['name', 'Karyawan'], ['days', 'Hari'], ['wage', 'Upah', rp], ['meal', 'Uang makan', rp], ['dailyBonus', 'Bonus harian', rp], ['weekend', 'Bonus Sabtu/Minggu', rp], ['extra', 'Bonus ekstra', rp], ['total', 'Total', rp], ['paid', 'Dibayar', rp], ['unpaid', 'Belum dibayar', rp]]} />
+            {rows.length > 0 && <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+              <select aria-label="Karyawan untuk slip" className="inp" value={slipEmp} onChange={(e) => setSlipEmp(e.target.value)}><option value="">Pilih karyawan…</option>{rows.map((r) => <option key={String(r.employeeId)} value={String(r.employeeId)}>{String(r.name)}</option>)}</select>
+              <button className="btn btn-ghost !min-h-10" disabled={!slipEmp || !!exporting} onClick={() => void downloadSlip()}>{exporting === 'slip' ? 'Membuat slip…' : 'Unduh slip gaji (PDF)'}</button>
+              <span className="text-slate-500">Periode sesuai tanggal di atas.</span>
+            </div>}
             {data.payoutsByPaidDate != null && <p className="mt-2 text-sm text-slate-600">Kas keluar untuk upah pada periode ini (menurut tanggal bayar): laci {rp((data.payoutsByPaidDate as Row).fromDrawer)} · sumber lain {rp((data.payoutsByPaidDate as Row).fromOther)}</p>}
             <p className="mt-1 text-xs text-slate-500">{data.note}</p>
           </>}

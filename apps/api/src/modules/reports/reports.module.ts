@@ -5,9 +5,10 @@ import { Actor, CurrentActor, RequirePermissions, hasPerm } from '../../common/r
 import { DbService } from '../../db/db.service';
 import { AuditService } from '../../common/audit.service';
 import { renderPdf } from './reports.pdf';
+import { renderCsv } from './reports.csv';
 import { renderXlsx } from './reports.xlsx';
 import { QRIS_LAG_DAYS, matchQris } from './qris-match';
-import { REPORT_PDF_TYPES, ReportPdfType, buildReportSpec } from './reports.pdf-specs';
+import { REPORT_PDF_TYPES, ReportPdfType, buildPayslipSpec, buildReportSpec } from './reports.pdf-specs';
 
 /**
  * Definisi KPI (juga di docs/reports.md):
@@ -185,6 +186,33 @@ export class ReportsService {
     return { range: r, rows, openShifts: open, totals: { shifts: rows.length, expected: rows.reduce((s, x) => s + x.expected, 0), counted: rows.reduce((s, x) => s + x.counted, 0), difference: rows.reduce((s, x) => s + x.difference, 0) } };
   }
 
+  /** Slip gaji satu karyawan menurut TANGGAL KERJA pada periode: rincian harian, bonus, total, status bayar, dan pembayaran pada periode. */
+  async payslip(storeId: string, employeeId: string, r: Range) {
+    const emp = (await this.db.query<{ full_name: string; position: string | null }>('SELECT full_name, position FROM employees WHERE id=$1 AND store_id=$2', [employeeId, storeId])).rows[0];
+    if (!emp) throw notFound('Karyawan');
+    const days = (await this.db.query(
+      `SELECT work_date::text AS date, day_type AS "dayType", wage::float8 AS wage, (meal_allowance*meal_count)::float8 AS meal, daily_bonus::float8 AS "dailyBonus", COALESCE(daily_bonus_note, note) AS note,
+              CASE WHEN payout_id IS NULL THEN 'Belum dibayar' ELSE 'Dibayar' END AS paid
+         FROM attendance_days WHERE store_id=$1 AND employee_id=$2 AND status='ACTIVE' AND work_date BETWEEN $3::date AND $4::date ORDER BY work_date`, [storeId, employeeId, r.from, r.to])).rows as { wage: number; meal: number; dailyBonus: number; paid: string; dayType: string }[];
+    const extras = (await this.db.query(
+      `SELECT work_date::text AS date, kind, description, amount::float8 AS amount, CASE WHEN payout_id IS NULL THEN 'Belum dibayar' ELSE 'Dibayar' END AS paid
+         FROM extra_job_bonuses WHERE store_id=$1 AND employee_id=$2 AND status='ACTIVE' AND work_date BETWEEN $3::date AND $4::date ORDER BY work_date, created_at`, [storeId, employeeId, r.from, r.to])).rows as { amount: number; paid: string; kind: string }[];
+    const payouts = (await this.db.query(
+      `SELECT paid_date::text AS "paidDate", amount::float8 AS amount, source FROM payroll_payouts WHERE store_id=$1 AND employee_id=$2 AND status='PAID' AND paid_date BETWEEN $3::date AND $4::date ORDER BY paid_date, created_at`, [storeId, employeeId, r.from, r.to])).rows as { amount: number; source: string }[];
+    const sum = (xs: object[], k: string) => xs.reduce((a, b) => a + Number((b as Record<string, unknown>)[k]), 0);
+    const wage = sum(days, 'wage'); const meal = sum(days, 'meal'); const bonus = sum(days, 'dailyBonus');
+    const weekend = sum(extras.filter((x) => x.kind === 'WEEKEND'), 'amount'); const extra = sum(extras.filter((x) => x.kind !== 'WEEKEND'), 'amount');
+    const total = wage + meal + bonus + weekend + extra;
+    const unpaid = sum(days.filter((x) => x.paid !== 'Dibayar'), 'wage') + sum(days.filter((x) => x.paid !== 'Dibayar'), 'meal') + sum(days.filter((x) => x.paid !== 'Dibayar'), 'dailyBonus') + sum(extras.filter((x) => x.paid !== 'Dibayar'), 'amount');
+    return { range: r, employee: { name: emp.full_name, position: emp.position }, days, extras, payouts,
+      summary: [
+        { label: 'Hari kerja', value: days.length, kind: 'int' }, { label: 'Setengah hari (upah penuh)', value: days.filter((x) => x.dayType === 'HALF').length, kind: 'int' },
+        { label: 'Upah harian', value: wage, kind: 'money' }, { label: 'Uang makan', value: meal, kind: 'money' }, { label: 'Bonus harian', value: bonus, kind: 'money' },
+        { label: 'Bonus Sabtu/Minggu', value: weekend, kind: 'money' }, { label: 'Bonus ekstra', value: extra, kind: 'money' },
+        { label: 'TOTAL', value: total, kind: 'money' }, { label: 'Sudah dibayar', value: total - unpaid, kind: 'money' }, { label: 'Belum dibayar', value: unpaid, kind: 'money' },
+      ] };
+  }
+
   /** Titipan: saldo utang ke tiap penitip (QRIS diterima - tunai dibayar). Bukan penjualan dan bukan biaya. */
   async consignment(storeId: string, r: Range) {
     const rows = (await this.db.query(
@@ -355,7 +383,7 @@ export class ReportsService {
   }
 }
 
-export type ExportFormat = 'pdf' | 'xlsx';
+export type ExportFormat = 'pdf' | 'xlsx' | 'csv';
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 export interface ExportResult { filename: string; contentType: string; dataBase64: string; bytes: number }
 
@@ -378,16 +406,36 @@ export class ReportsController {
     const st = (await this.db.query<{ name: string; tz: string; now: string }>(
       `SELECT name, timezone AS tz, to_char(now() AT TIME ZONE timezone, 'DD/MM/YYYY HH24:MI') AS now FROM stores WHERE id=$1`, [a.storeId])).rows[0];
     const spec = buildReportSpec(type, data, { storeName: st.name, tz: st.tz, generatedAt: st.now, generatedBy: a.fullName }, { by: by as 'product' | 'category' | undefined });
-    const buf = format === 'xlsx' ? await renderXlsx(spec) : await renderPdf(spec);
+    const buf = format === 'xlsx' ? await renderXlsx(spec) : format === 'csv' ? renderCsv(spec) : await renderPdf(spec);
     const suffix = from === to ? from : `${from}_${to}`;
     await this.audit.log(a, a.storeId, 'report.exported', 'report', type, { format, from, to, bytes: buf.length });
-    return { filename: `laporan-${type}${type === 'products' && by === 'category' ? '-kategori' : ''}-${suffix}.${format}`, contentType: format === 'xlsx' ? XLSX_TYPE : 'application/pdf', dataBase64: buf.toString('base64'), bytes: buf.length };
+    return { filename: `laporan-${type}${type === 'products' && by === 'category' ? '-kategori' : ''}-${suffix}.${format}`, contentType: format === 'xlsx' ? XLSX_TYPE : format === 'csv' ? 'text/csv; charset=utf-8' : 'application/pdf', dataBase64: buf.toString('base64'), bytes: buf.length };
   }
 
+  @Get('payroll/slip') @RequirePermissions('hr.view')
+  async payslip(@CurrentActor() a: Actor, @Query('employeeId') employeeId?: string, @Query('from') f?: string, @Query('to') t?: string) {
+    if (!employeeId || !/^[0-9a-f-]{36}$/i.test(employeeId)) throw badRequest('VALIDATION_ERROR', 'employeeId wajib (UUID)');
+    const r = await this.svc.range(a.storeId, f, t);
+    const d = await this.svc.payslip(a.storeId, employeeId, r);
+    const st = (await this.db.query<{ name: string; tz: string; now: string }>(
+      `SELECT name, timezone AS tz, to_char(now() AT TIME ZONE timezone, 'DD/MM/YYYY HH24:MI') AS now FROM stores WHERE id=$1`, [a.storeId])).rows[0];
+    const spec = buildPayslipSpec(d, { storeName: st.name, tz: st.tz, generatedAt: st.now, generatedBy: a.fullName });
+    const buf = await renderPdf(spec);
+    await this.audit.log(a, a.storeId, 'payslip.exported', 'employee', employeeId, { from: r.from, to: r.to, bytes: buf.length });
+    const slug = d.employee.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'karyawan';
+    return { filename: `slip-gaji-${slug}-${r.from === r.to ? r.from : `${r.from}_${r.to}`}.pdf`, contentType: 'application/pdf', dataBase64: buf.toString('base64'), bytes: buf.length } as ExportResult;
+  }
   @Get('payroll/pdf') @RequirePermissions('hr.view')
   payrollPdf(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.pdf(a, 'payroll', f, t); }
   @Get('payroll/xlsx') @RequirePermissions('hr.view')
   payrollXlsx(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.pdf(a, 'payroll', f, t, undefined, 'xlsx'); }
+  @Get('payroll/csv') @RequirePermissions('hr.view')
+  payrollCsv(@CurrentActor() a: Actor, @Query('from') f?: string, @Query('to') t?: string) { return this.pdf(a, 'payroll', f, t, undefined, 'csv'); }
+  @Get(':type/csv') @RequirePermissions('report.view')
+  anyCsv(@CurrentActor() a: Actor, @Param('type') type: string, @Query('from') f?: string, @Query('to') t?: string, @Query('date') date?: string, @Query('by') by?: string) {
+    if (!(REPORT_PDF_TYPES as readonly string[]).includes(type) || type === 'payroll') throw notFound('Jenis laporan');
+    return this.pdf(a, type as ReportPdfType, f, type === 'dashboard' ? (date ?? t) : t, by, 'csv');
+  }
   @Get(':type/pdf') @RequirePermissions('report.view')
   anyPdf(@CurrentActor() a: Actor, @Param('type') type: string, @Query('from') f?: string, @Query('to') t?: string, @Query('date') date?: string, @Query('by') by?: string) {
     if (!(REPORT_PDF_TYPES as readonly string[]).includes(type) || type === 'payroll') throw notFound('Jenis laporan');

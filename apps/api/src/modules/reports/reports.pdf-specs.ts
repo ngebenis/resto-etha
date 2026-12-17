@@ -148,3 +148,18 @@ export function buildReportSpec(type: ReportPdfType, d: Data, meta: SpecMeta, op
   return { ...base, title, period: per, sections, notes };
 }
 
+
+
+type Payslip = { range: { from: string; to: string }; employee: { name: string; position: string | null }; days: PdfRow[]; extras: PdfRow[]; payouts: PdfRow[]; summary: PdfRow[] };
+/** Slip gaji satu karyawan. Rahasia: hanya untuk karyawan bersangkutan dan pengelola. */
+export function buildPayslipSpec(d: Payslip, meta: SpecMeta): PdfSpec {
+  const kindLabel = (k: unknown) => (k === 'WEEKEND' ? 'Bonus Sabtu/Minggu' : 'Bonus ekstra');
+  const sections: PdfSection[] = [
+    { title: `${d.employee.name}${d.employee.position ? ` (${d.employee.position})` : ''}`, cols: [t('label', 'Komponen', 3), { key: 'value', header: 'Nilai', type: 'money', weight: 2 }], rows: d.summary.map((r) => ({ label: r.label, value: r.value, value$t: r.kind as string })) },
+    { title: 'Rincian harian', cols: [dc('date', 'Tanggal'), t('dayType', 'Hari'), m('wage', 'Upah'), m('meal', 'U. makan'), m('dailyBonus', 'Bonus'), t('note', 'Catatan', 2), t('paid', 'Status')], rows: d.days.map((r) => ({ ...r, dayType: r.dayType === 'HALF' ? 'Setengah' : 'Penuh' })), emptyText: 'Tidak ada hari kerja pada periode ini.' },
+  ];
+  if (d.extras.length) sections.push({ title: 'Bonus tambahan', cols: [dc('date', 'Tanggal'), t('kind', 'Jenis', 1.4), t('description', 'Keterangan', 2.4), m('amount', 'Nilai'), t('paid', 'Status')], rows: d.extras.map((r) => ({ ...r, kind: kindLabel(r.kind) })) });
+  if (d.payouts.length) sections.push({ title: 'Pembayaran pada periode', cols: [dc('paidDate', 'Tanggal bayar'), m('amount', 'Nilai'), t('source', 'Sumber')], rows: d.payouts.map((r) => ({ ...r, source: r.source === 'CASH_DRAWER' ? 'Kas laci' : 'Sumber lain' })) });
+  return { title: 'Slip Gaji (Rahasia)', storeName: meta.storeName, period: `Periode ${fmtDate(d.range.from)} s.d. ${fmtDate(d.range.to)}`, generatedAt: meta.generatedAt, generatedBy: meta.generatedBy, tz: meta.tz, sections,
+    notes: ['Dihitung menurut tanggal kerja. Setengah hari = upah penuh, uang makan 1x. Tidak ada lembur dan tidak ada kasbon.', 'Dokumen ini memuat data gaji. Batasi penyebarannya.'] };
+}
