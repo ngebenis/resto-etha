@@ -79,6 +79,8 @@ export class PaymentsService {
       if (s.opened_by !== a.id) throw forbidden('Shift hanya dapat ditutup oleh kasir yang membukanya');
       const pending = (await c.query(`SELECT 1 FROM payments WHERE cash_session_id=$1 AND status='PENDING_VERIFICATION'`, [sessionId])).rowCount;
       if (pending) throw conflict('PAYMENT_PENDING', 'Masih ada pembayaran QRIS menunggu verifikasi');
+      const reqPending = (await c.query(`SELECT 1 FROM cash_approval_requests WHERE status='PENDING_APPROVAL' AND payload->>'cashSessionId'=$1`, [sessionId])).rowCount;
+      if (reqPending) throw conflict('CASH_REQUEST_PENDING', 'Masih ada permintaan cash-in/uang keluar menunggu persetujuan; putuskan dulu sebelum tutup shift');
       const expected = (await cashTotals(c, sessionId)).expected;
       const diff = dto.countedCash - expected;
       if (diff !== 0 && !dto.reason) throw badRequest('DIFFERENCE_REASON_REQUIRED', 'Alasan selisih kas wajib diisi');

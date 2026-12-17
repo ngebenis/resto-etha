@@ -8,6 +8,7 @@ import { BankImport } from './BankImport';
 interface Account { id: string; name: string; bankName: string | null; accountHint: string | null; openingBalance: number; openingDate: string; isActive: boolean; bookBalance: number; lastReconciliation: { statementDate: string; statementBalance: number; difference: number } | null }
 interface Entry { id: string; accountName: string; date: string; kind: string; direction: 'IN' | 'OUT'; amount: number; description: string; reference: string | null; status: string; voidReason: string | null; cashMovementId: string | null }
 interface CashOut { id: string; kind: string; amount: number; description: string; reference: string | null; status: string; voidReason: string | null; bankAccountName: string | null; createdAt: string; createdByName: string }
+interface Req { id: string; kind: 'MOVEMENT' | 'OUT'; amount: number; description: string; entryKind: string; status: string; rejectReason: string | null; requestedAt: string; requestedByName: string; decidedByName: string | null }
 interface OpenSession { id: string; openedByName: string; openedAt: string; expectedCash: number }
 interface Movement { id: string; kind: string; amount: number; description: string; status: string; bankAccountName: string | null; createdAt: string; createdByName: string }
 const KIND: Record<string, string> = { QRIS_SETTLEMENT: 'QRIS masuk', TRANSFER_IN: 'Transfer masuk', OTHER_IN: 'Masuk lainnya', ATM_WITHDRAWAL: 'Tarik tunai ATM', BANK_FEE: 'Biaya bank', TRANSFER_OUT: 'Transfer keluar', OTHER_OUT: 'Keluar lainnya', CASH_DEPOSIT: 'Setor tunai dari laci', OWNER_WITHDRAWAL: 'Penarikan owner' };
@@ -22,6 +23,7 @@ export function Bank() {
   const [accounts, reloadA] = useLoad<Account[]>('/bank/accounts');
   const [entries, reloadE] = useLoad<Entry[]>('/bank/entries');
   const [sessions, reloadS] = useLoad<OpenSession[]>('/cash/open-sessions');
+  const [reqs, reloadR] = useLoad<Req[]>('/cash/approvals');
   const [outs, reloadO] = useLoad<CashOut[]>('/cash/outs');
   const [ot, setOt] = useState({ sessionId: '', kind: 'BANK_DEPOSIT', accountId: '', amount: '', description: '', reference: '' });
   const [moves, reloadM] = useLoad<Movement[]>('/cash/movements');
@@ -173,6 +175,24 @@ export function Bank() {
                 <td className="p-2 text-right">{o.status === 'POSTED' && <button className="btn btn-ghost" onClick={async () => { const reason = prompt('Alasan membatalkan uang keluar ini? (hanya bisa selama shift terbuka)'); if (reason && reason.trim().length >= 3 && await act(() => api.post(`/cash/outs/${o.id}/void`, { reason: reason.trim() }), 'Uang keluar dibatalkan')) void reloadO(); }}>Batalkan</button>}</td>
               </tr>))}</tbody></table>
             {outs && outs.length === 0 && <p className="p-4 text-slate-500">Belum ada uang keluar laci.</p>}</div>
+        </section>
+      )}
+
+      {can('cash.movement') && (reqs ?? []).length > 0 && (
+        <section>
+          <h3 className="mb-2 text-lg font-semibold">Antrean persetujuan cash-in / uang keluar</h3>
+          <p className="mb-2 text-sm text-slate-600">Nominal di atas batas dari user tanpa izin <code>cash.approve</code> menunggu di sini dan <strong>belum memengaruhi kas laci maupun rekening</strong>. Shift tidak bisa ditutup selama masih ada yang menunggu.</p>
+          <div className="card overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-b text-slate-600"><tr><th className="p-3">Waktu</th><th>Jenis</th><th>Keterangan</th><th>Pemohon</th><th className="text-right">Nominal</th><th>Status</th><th /></tr></thead>
+            <tbody>{(reqs ?? []).map((r) => (
+              <tr key={r.id} className="border-b border-slate-100">
+                <td className="p-3">{new Date(r.requestedAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'short', timeStyle: 'short' })}</td>
+                <td>{r.kind === 'OUT' ? (OKIND[r.entryKind] ?? r.entryKind) : (MKIND[r.entryKind] ?? r.entryKind)}</td><td>{r.description}</td><td>{r.requestedByName}</td>
+                <td className="text-right tabular-nums">{rp(r.amount)}</td>
+                <td>{r.status === 'PENDING_APPROVAL' ? 'Menunggu' : r.status === 'APPROVED' ? `Disetujui${r.decidedByName ? ` (${r.decidedByName})` : ''}` : `Ditolak: ${r.rejectReason ?? ''}`}</td>
+                <td className="p-2 text-right whitespace-nowrap">{r.status === 'PENDING_APPROVAL' && can('cash.approve') && <>
+                  <button className="btn btn-primary mr-1" onClick={async () => { if (await act(() => api.post(`/cash/approvals/${r.id}/approve`), 'Permintaan disetujui')) { void reloadR(); void reloadO(); void reloadM(); void reloadE(); } }}>Setujui</button>
+                  <button className="btn btn-ghost" onClick={async () => { const reason = prompt('Alasan menolak?'); if (reason && reason.trim().length >= 3 && await act(() => api.post(`/cash/approvals/${r.id}/reject`, { reason: reason.trim() }), 'Permintaan ditolak')) void reloadR(); }}>Tolak</button></>}</td>
+              </tr>))}</tbody></table></div>
         </section>
       )}
     </div>
