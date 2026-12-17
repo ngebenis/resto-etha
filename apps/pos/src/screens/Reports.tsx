@@ -7,6 +7,8 @@ import { Modal } from '../lib/ui';
 type Row = Record<string, string | number | boolean | null>;
 interface Rep { range?: { from: string; to: string }; rows?: Row[]; totals?: Row; note?: string; [k: string]: unknown }
 
+import { EXPORT_MIME, ExportFormat, saveFile } from '../lib/saveFile';
+
 const TABS = [
   ['dashboard', 'Ringkasan'], ['sales', 'Penjualan'], ['products', 'Produk'], ['payments', 'Pembayaran'], ['cashiers', 'Kasir'],
   ['voids', 'Batal & refund'], ['expenses', 'Pengeluaran'], ['payroll', 'Gaji'], ['shifts', 'Shift'],
@@ -43,6 +45,7 @@ export function ReportsModal({ onClose }: { onClose: () => void }) {
   const [by, setBy] = useState<'product' | 'category'>('product');
   const [data, setData] = useState<Rep | null>(null);
   const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState<ExportFormat | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -52,6 +55,18 @@ export function ReportsModal({ onClose }: { onClose: () => void }) {
     } catch (e) { setData(null); fail(e); } finally { setLoading(false); }
   }, [tab, from, to, by, fail]);
   useEffect(() => { void load(); }, [load, tick]);
+
+  const exportFile = async (fmt: ExportFormat) => {
+    setExporting(fmt);
+    try {
+      const q = tab === 'dashboard' ? `?date=${to}` : `?from=${from}&to=${to}${tab === 'products' ? `&by=${by}` : ''}`;
+      const r = await api.get<{ filename: string; dataBase64: string }>(`/reports/${tab}/${fmt}${q}`);
+      await saveFile(r.filename, r.dataBase64, EXPORT_MIME[fmt]);
+    } catch (e) {
+      if (e instanceof Error && /cancel|dismiss/i.test(e.message)) return; // pengguna menutup lembar Bagikan
+      fail(e);
+    } finally { setExporting(null); }
+  };
 
   const rows = (data?.rows ?? []) as Row[];
   return (
@@ -65,6 +80,10 @@ export function ReportsModal({ onClose }: { onClose: () => void }) {
         <input id="rp-to" type="date" className="rounded-lg border border-slate-300 p-2" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} />
         {tab === 'products' && <select aria-label="Kelompokkan" className="rounded-lg border border-slate-300 p-2" value={by} onChange={(e) => setBy(e.target.value as 'product' | 'category')}><option value="product">Per produk</option><option value="category">Per kategori</option></select>}
         {loading && <span className="text-slate-500">Memuat…</span>}
+        <span className="ml-auto flex items-center gap-2">
+          <span className="text-slate-500">Ekspor</span>
+          {(['pdf', 'xlsx', 'csv'] as const).map((f) => <button key={f} className="btn btn-ghost !min-h-10 text-sm" disabled={exporting !== null || !data} onClick={() => void exportFile(f)}>{exporting === f ? 'Menyiapkan…' : f === 'xlsx' ? 'Excel' : f.toUpperCase()}</button>)}
+        </span>
       </div>
       <p className="mb-3 rounded-lg bg-slate-50 p-2 text-xs text-slate-600">
         Penjualan dihitung menurut tanggal order <strong>dibayar</strong> (zona waktu toko). Bersih = total ditagih − refund. Angka ini <strong>bukan laba</strong> (HPP/stok terpakai belum dihitung).

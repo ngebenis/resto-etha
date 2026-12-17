@@ -13,6 +13,8 @@
   "dependencies": {
     "@capacitor/android": "^8.7.1",
     "@capacitor/core": "^8.7.1",
+    "@capacitor/filesystem": "^8.1.6",
+    "@capacitor/share": "^8.0.3",
     "@resto/api-client": "*",
     "@resto/shared": "*",
     "react": "^19.0.0",

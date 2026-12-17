@@ -53,3 +53,8 @@ Catatan: kode belum di-minify (`minifyEnabled false`); web bundle tetap terbaca 
 - `scripts/e2e-android-server.cjs`: logika alamat server di bundel web yang sama, dengan browser yang menyimulasikan lingkungan native.
 - APK rilis: tanpa keystore build ditolak; dengan keystore **uji sekali pakai** (bukan produksi) build berhasil, `apksigner verify` lulus (skema v2), versionCode/versionName dari parameter terbaca benar.
 - **Belum**: APK rilis dengan keystore owner, dijalankan di tablet atau emulator (tidak ada KVM di lingkungan dev), uji kamera/sentuh/orientasi, uji offline di perangkat, uji lama pemakaian, dan build rilis.
+
+
+## Plugin ekspor laporan
+
+`@capacitor/filesystem` dan `@capacitor/share` dipakai untuk ekspor laporan (`apps/pos/src/lib/saveFile.ts`). Wajib `npx cap sync android` setelah menambah plugin. File ke direktori cache lalu lembar Bagikan; belum diuji di perangkat nyata.
