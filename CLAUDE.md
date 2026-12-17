@@ -63,7 +63,7 @@ Sistem harus mendukung:
 - Tahap awal: 2–3 tablet POS.
 - Backend berada di server lokal restoran dan diakses melalui LAN/Wi-Fi.
 - Database utama: PostgreSQL.
-- Setiap tablet memiliki penyimpanan lokal SQLite untuk mendukung offline-first.
+- Setiap tablet memiliki penyimpanan lokal **IndexedDB** (keputusan sadar, menggantikan SQLite; lihat `docs/offline.md`) untuk mendukung offline-first.
 - Admin dashboard berjalan melalui browser.
 - KDS berjalan pada layar/tablet dapur.
 - Desain harus memungkinkan penambahan tablet, printer, area, dan stasiun dapur tanpa perubahan arsitektur besar.
@@ -83,7 +83,7 @@ Gunakan arsitektur berikut kecuali repository yang ada sudah memiliki pilihan se
 - TypeScript.
 - Tailwind CSS.
 - Capacitor untuk build Android.
-- SQLite lokal melalui plugin Capacitor yang terpelihara.
+- Penyimpanan lokal IndexedDB di WebView (tanpa plugin SQLite); alasannya di `docs/offline.md`.
 - State management yang sederhana dan konsisten; pilih satu pendekatan dan dokumentasikan.
 - API client terpusat dengan timeout, retry yang terkontrol, dan penanganan error.
 - WebSocket untuk update real-time, dengan fallback polling/reconnect.
@@ -112,7 +112,7 @@ POS harus nyaman untuk layar sentuh:
 ### 3.3 Database
 
 - PostgreSQL sebagai database utama.
-- SQLite di setiap tablet untuk data lokal dan antrean sinkronisasi.
+- IndexedDB di setiap tablet untuk data lokal dan antrean sinkronisasi.
 - Gunakan migration tool yang sesuai dengan ORM yang dipilih.
 - Jangan mengubah skema database produksi secara manual tanpa migration.
 - Gunakan foreign key, unique constraint, check constraint, index, dan transaksi database pada operasi penting.
@@ -150,7 +150,7 @@ Jangan mengekspos PostgreSQL langsung ke internet. Batasi akses ke LAN atau jari
 ### 4.1 Server sebagai sumber data utama
 
 - PostgreSQL di server adalah sumber kebenaran utama (source of truth).
-- SQLite tablet menyimpan cache, draft, dan antrean operasi offline.
+- IndexedDB tablet menyimpan cache, draft, dan antrean operasi offline.
 - Data lokal tidak boleh diam-diam menimpa transaksi server yang lebih baru.
 - Setiap operasi sinkronisasi harus memiliki identitas unik.
 - Operasi yang diterima server harus idempotent.
@@ -560,7 +560,7 @@ POS harus dapat:
 - Menampilkan menu yang terakhir tersinkron.
 - Membuat order lokal.
 - Menambah item dan catatan.
-- Menyimpan perubahan pada SQLite.
+- Menyimpan perubahan pada penyimpanan lokal (IndexedDB).
 - Menampilkan indikator offline dan jumlah operasi antrean.
 
 Jangan mengklaim pembayaran QRIS telah terverifikasi ketika perangkat offline. Untuk pembayaran yang memerlukan verifikasi merchant, tunggu verifikasi yang sah.
@@ -1011,7 +1011,7 @@ Kerjakan secara berurutan. Setiap fase harus menghasilkan aplikasi yang dapat di
 - Cash-out QRIS tetap nonaktif kecuali syarat otorisasi dipenuhi.
 
 ### Fase 6 — Offline-first
-- SQLite local schema.
+- Skema penyimpanan lokal (IndexedDB).
 - Outbox.
 - Sync API.
 - Idempotency.

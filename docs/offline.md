@@ -28,7 +28,8 @@ Lencana di header membuka *Status sinkronisasi* dengan aksi: **Coba lagi**, **Pi
 Logout tidak menghapus outbox; operasi milik pengguna lain hanya dikirim saat pengguna itu masuk.
 
 ## Batasan yang diketahui
-- IndexedDB, bukan SQLite. Belum diuji di WebView Android / tablet nyata; browser dapat menghapus data situs saat penyimpanan penuh.
+- IndexedDB, bukan SQLite (keputusan sadar). Alasan: data lokal kecil (cache menu/denah/profil + antrean order draft), server PostgreSQL tetap sumber kebenaran, IndexedDB identik di browser dan WebView Capacitor sehingga tanpa plugin native yang harus dipelihara dan diuji di perangkat. Pindah ke SQLite baru layak bila kelak butuh data lokal besar (mis. laporan atau ribuan order di tablet).
+- Perlindungan data lokal: POS memanggil `navigator.storage.persist()` saat dibuka (best effort; tergantung WebView), dan lencana sinkron menjadi merah "antrean tertahan >30 mnt" bila ada operasi yang belum terkirim lebih dari 30 menit. **Jangan Clear data / uninstall aplikasi selama antrean belum kosong** (satu-satunya cara order offline hilang). Belum diuji di WebView Android / tablet nyata; browser dapat menghapus data situs saat penyimpanan penuh.
 - Item dengan modifier belum didukung offline (master modifier belum ada).
 - Dua perangkat tidak saling melihat order offline sebelum sinkron (denah offline bisa usang).
 - Perubahan menu/harga baru hanya terlihat setelah online sekali.

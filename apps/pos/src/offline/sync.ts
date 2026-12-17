@@ -11,8 +11,17 @@ interface SyncState {
   syncing: boolean;
   lastError: string | null;
   lastSyncAt: number | null;
+  oldestAt: number | null; // waktu lokal operasi tertua yang belum terkirim
 }
-export const useSync = create<SyncState>(() => ({ pending: 0, problems: 0, foreign: 0, syncing: false, lastError: null, lastSyncAt: null }));
+export const useSync = create<SyncState>(() => ({ pending: 0, problems: 0, foreign: 0, syncing: false, lastError: null, lastSyncAt: null, oldestAt: null }));
+
+/** Antrean yang tertahan lebih lama dari ini dianggap berisiko (data hanya ada di tablet). */
+export const STALE_QUEUE_MS = 30 * 60 * 1000;
+
+/** Minta penyimpanan persisten agar Android/WebView tidak menghapus IndexedDB (berisi antrean order) saat penyimpanan penuh. */
+export async function requestPersistentStorage(): Promise<boolean> {
+  try { return (await navigator.storage?.persist?.()) ?? false; } catch { return false; }
+}
 
 export async function refreshCounts() {
   const me = useApp.getState().me;
@@ -22,6 +31,7 @@ export async function refreshCounts() {
     pending: mine.filter((r) => r.sync_status === 'PENDING').length,
     problems: mine.filter((r) => r.sync_status !== 'PENDING').length,
     foreign: rows.length - mine.length,
+    oldestAt: rows.length ? Math.min(...rows.map((r) => r.created_at_local)) : null,
   });
 }
 

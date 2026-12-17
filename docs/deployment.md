@@ -6,6 +6,17 @@ Terakhir diuji: build semua image, `up`, seed, akses lewat browser, backup (bias
 ## Persyaratan server
 Docker Engine + plugin Compose v2, ±3 GB disk untuk image, RAM ≥ 2 GB. IP server di LAN sebaiknya tetap (reservasi DHCP).
 
+## Pembagian perangkat (rekomendasi)
+| Perangkat | Menjalankan |
+|---|---|
+| Mini PC (server, nyala terus) | Docker Compose: `api`, `postgres`, `admin`, `kds`, reverse proxy, backup terjadwal. Satu-satunya tempat data utama. |
+| Tablet kasir (APK, 1–2 unit) | POS + IndexedDB. Printer Bluetooth hanya di tablet kasir. |
+| Tablet dapur | KDS lewat browser (Chrome layar penuh). |
+| Laptop/HP owner | Admin lewat browser ke alamat mini PC. |
+
+Mini PC: 4 core, RAM 8 GB, SSD ≥256 GB, Ubuntu Server LTS, **kabel LAN** dan IP statis (atau DHCP reservation), **UPS** (mati listrik mendadak adalah risiko terbesar PostgreSQL), backup harian ke media berbeda lalu uji restore. Jangan buka PostgreSQL ke luar; cukup port API/admin/KDS di LAN.
+Tablet: Android 10+, RAM ≥3 GB, layar ±10 inci, matikan penghemat baterai untuk aplikasi POS, charger terpasang, mode kiosk/pin layar. Kualitas Wi-Fi (router dekat kasir dan dapur) lebih menentukan daripada harga tablet.
+
 ## Pasang
 ```bash
 cd deploy

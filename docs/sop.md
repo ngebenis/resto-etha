@@ -30,6 +30,7 @@ Tombol **Gaji**: tiap hari catat siapa yang hadir (tab Absensi; hari penuh = upa
 |---|---|
 | Wi-Fi/server tidak terjangkau (badge **Offline**) | Offline hanya bisa **membuka order dan mengisi item draft/catatan** (tersimpan di tablet). **Kirim ke dapur, checkout, dan pembayaran (tunai maupun QRIS) tidak bisa offline** — sampaikan pesanan ke dapur secara lisan/tertulis dan tahan pembayaran sampai badge **Online**. Setelah pulih, buka `Sinkron` dan selesaikan konflik (mis. meja sudah terisi tablet lain) |
 | Badge **Sync error / konflik** | Buka `Sinkron`; jangan hapus data tablet / logout paksa sebelum antrean kosong |
+| Badge merah **antrean tertahan >30 mnt** | Ada order yang hanya tersimpan di tablet. Periksa Wi-Fi/server, tunggu sampai terkirim; jangan Clear data atau uninstall |
 | Printer mati | Transaksi tidak terpengaruh. Perbaiki printer; antrean cetak otomatis dikirim ulang; cetak ulang manual dari riwayat |
 | Server API/DB mati | Pada server: `docker compose ps`, `docker compose logs api`; mulai ulang `docker compose up -d`. Cek disk (`df -h`) |
 | Data rusak / salah hapus | Hentikan API, restore backup terbaru (`docs/operations.md`), lalu laporkan transaksi setelah waktu backup untuk dimasukkan ulang dari catatan tablet/struk |

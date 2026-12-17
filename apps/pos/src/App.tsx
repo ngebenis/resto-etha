@@ -3,7 +3,7 @@ import type { DiningTable } from '@resto/api-client';
 import { formatRupiah } from '@resto/shared';
 import { api, ApiError } from './lib/api';
 import { openTable as openTableData } from './offline/data';
-import { startSyncLoop, useSync, flush } from './offline/sync';
+import { startSyncLoop, useSync, flush, requestPersistentStorage } from './offline/sync';
 import { SyncBadge, SyncModal } from './screens/Sync';
 import { useRealtime } from './lib/realtime';
 import { useApp } from './lib/store';
@@ -43,7 +43,7 @@ export default function App() {
   const [payOpen, setPayOpen] = useState(false);
   const pending = useSync((s) => s.pending + s.problems);
   const { shift, reload } = useShift();
-  useEffect(() => { void boot(); startSyncLoop(); }, [boot]);
+  useEffect(() => { void boot(); startSyncLoop(); void requestPersistentStorage(); }, [boot]);
   useEffect(() => { if (me) void flush(); }, [me]);
   useRealtime(!!me);
   useBtPrintAgent(!!me);

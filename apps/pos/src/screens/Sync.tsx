@@ -4,14 +4,17 @@ import { useApp } from '../lib/store';
 import { Modal } from '../lib/ui';
 import { loadLayout } from '../offline/data';
 import { OutboxRow, outboxAll, getOrder } from '../offline/idb';
-import { changeOrderTable, discardOrder, flush, refreshCounts, retryOrder, useSync } from '../offline/sync';
+import { changeOrderTable, discardOrder, flush, refreshCounts, retryOrder, STALE_QUEUE_MS, useSync } from '../offline/sync';
 
 const OP_LABEL: Record<string, string> = { ORDER_OPEN: 'Buka order', ITEM_ADD: 'Tambah item', ITEM_UPDATE: 'Ubah item', ITEM_CANCEL_DRAFT: 'Hapus item draft' };
 const STATUS_LABEL: Record<string, string> = { PENDING: 'Menunggu', CONFLICT: 'Konflik', REJECTED: 'Ditolak server', BLOCKED: 'Tertahan' };
 
 export function SyncBadge({ onClick }: { onClick: () => void }) {
   const conn = useApp((s) => s.conn);
-  const { pending, problems, syncing, lastError } = useSync();
+  const { pending, problems, syncing, lastError, oldestAt } = useSync();
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, []);
+  const stale = oldestAt !== null && now - oldestAt > STALE_QUEUE_MS;
   useEffect(() => { void refreshCounts(); }, []);
   let label = 'Online'; let cls = 'bg-emerald-600';
   if (problems > 0) { label = `Sync error · ${problems}`; cls = 'bg-red-600'; }
@@ -19,7 +22,8 @@ export function SyncBadge({ onClick }: { onClick: () => void }) {
   else if (lastError) { label = `Sync error · ${pending} antrean`; cls = 'bg-red-600'; }
   else if (syncing) { label = 'Menyinkronkan…'; cls = 'bg-sky-600'; }
   else if (pending) { label = `${pending} antrean`; cls = 'bg-amber-600'; }
-  const show = problems > 0 || !!lastError || syncing || pending > 0 || conn === 'offline';
+  if (stale && !(problems > 0)) { label = `⚠ ${pending} antrean tertahan >30 mnt`; cls = 'bg-red-600'; }
+  const show = stale || problems > 0 || !!lastError || syncing || pending > 0 || conn === 'offline';
   if (!show) return null;
   return <button className={`rounded-full px-3 py-1 text-sm font-medium text-white ${cls}`} onClick={onClick} aria-label="Status sinkronisasi">⟳ {label}</button>;
 }
