@@ -12,6 +12,7 @@
     "db:seed": "tsx src/db/cli.ts seed",
     "db:reset": "tsx src/db/cli.ts reset",
     "db:apply-layout": "tsx src/db/cli.ts apply-layout",
+    "db:apply-menu": "tsx src/db/cli.ts apply-menu",
     "test": "jest --runInBand"
   },
   "dependencies": {

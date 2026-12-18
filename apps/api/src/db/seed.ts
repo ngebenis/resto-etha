@@ -1,4 +1,5 @@
 import { buildFloorLayout } from './floor-layout';
+import { applyOfficialMenu } from './menu-official';
 import bcrypt from 'bcryptjs';
 import { Pool } from 'pg';
 import { PERMISSIONS, Permission } from '@resto/shared';
@@ -103,6 +104,7 @@ export async function seed(pool: Pool, cfg: AppConfig, log: (m: string) => void 
       log('seed demo: user manager/kasir/dapur (password demo123) + menu CONTOH');
     }
     await c.query('COMMIT');
+    if (!cfg.seedDemo) await applyOfficialMenu(pool, log); // production: menu resmi; demo/dev tetap memakai menu contoh
   } catch (e) {
     await c.query('ROLLBACK');
     throw e;

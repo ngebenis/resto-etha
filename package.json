@@ -19,6 +19,7 @@
     "db:seed": "npm run db:seed -w @resto/api",
     "db:reset": "npm run db:reset -w @resto/api",
     "db:apply-layout": "npm run db:apply-layout -w @resto/api --",
+    "db:apply-menu": "npm run db:apply-menu -w @resto/api --",
     "dev:api": "npm run dev -w @resto/api",
     "dev:pos": "npm run dev -w @resto/pos",
     "dev:kds": "npm run dev -w @resto/kds",

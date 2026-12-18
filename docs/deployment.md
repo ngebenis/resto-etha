@@ -26,7 +26,7 @@ docker compose run --rm api node dist/db/cli.js seed   # sekali
 ```
 - Buat rahasia: `openssl rand -base64 36` (dua nilai berbeda untuk `JWT_ACCESS_SECRET` dan `JWT_REFRESH_SECRET`; minimal 32 karakter).
 - `CORS_ORIGINS` = alamat POS/KDS/Admin yang dipakai browser, mis. `http://192.168.1.10:8080,http://192.168.1.10:8081,http://192.168.1.10:8082`. Untuk APK tablet tambahkan `http://localhost` (lihat `docs/android.md`).
-- API menjalankan migrasi otomatis saat start. Seed production hanya membuat 38 slot meja (docs/floor-plan.md), area, stasiun, role, satuan, dan user `owner` (tanpa menu, harga, atau user demo). Menu diisi lewat admin.
+- API menjalankan migrasi otomatis saat start. Seed production hanya membuat 38 slot meja (docs/floor-plan.md), area, stasiun, role, satuan, dan user `owner` (tanpa user demo) dan memasang **menu resmi Santiga Seafood Abeng** (81 produk, `apps/api/src/db/menu-official.ts`). Kepiting belum ada karena lembar menu tidak mencantumkan harga: tambahkan lewat Admin.
 - Login pertama: `owner` + `SEED_OWNER_PASSWORD`, lalu ganti password.
 
 ## Layanan dan port
@@ -56,6 +56,15 @@ Untuk benar-benar memakai hasil restore: hentikan `api`, arahkan `POSTGRES_DB` k
 ```bash
 git pull && cd deploy && docker compose build && docker compose up -d     # migrasi baru otomatis
 ```
+### Menerapkan denah 38 slot dan menu resmi pada database yang sudah berjalan
+Seed hanya mengisi database kosong, jadi database lama (17 meja + menu contoh) perlu dua perintah sekali jalan. Selesaikan/batalkan semua order terbuka dulu (denah menolak jika ada order aktif), lalu backup:
+```bash
+docker compose exec backup bash /backup.sh
+docker compose run --rm api node dist/db/cli.js apply-layout --yes   # meja 1-17 -> 38 slot berlabel (docs/floor-plan.md)
+docker compose run --rm api node dist/db/cli.js apply-menu --yes     # pasang menu resmi, nonaktifkan menu contoh/demo
+```
+`apply-menu` aman diulang: produk contoh yang namanya sama menjadi produk resmi, produk contoh lain dinonaktifkan (tidak dihapus; riwayat order tetap utuh), harga yang sudah diubah owner di Admin dan produk buatan owner tidak ditimpa. Muat ulang POS/Admin setelahnya. Di mesin development: `npm run db:apply-layout -- --yes` dan `npm run db:apply-menu -- --yes`.
+
 Sebelum upgrade: jalankan backup manual (`docker compose exec backup bash /backup.sh`) dan simpan salinannya di luar server. Rollback kode = checkout versi sebelumnya + build; rollback skema memakai file `.down.sql` hanya bila tidak ada data baru (beberapa migrasi menolak rollback bila sudah ada data, sengaja). Jika ragu, pulihkan dari backup ke database baru.
 
 ## Temuan dari uji deployment

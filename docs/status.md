@@ -22,3 +22,6 @@
 
 
 > Pembaruan kas/bank: setor tunai, penarikan owner, batas nominal cash, impor mutasi CSV, dan pencocokan QRIS per transaksi sudah ada (lihat `docs/cashflow.md`). Stasiun dapur dapat dikelola dari admin (`docs/admin.md`).
+
+
+**Menu resmi:** 81 produk Santiga Seafood Abeng dari lembar menu owner (`menu-official.ts`, `npm run db:apply-menu -- --yes`). Item per ons/per ekor diberi nama "(per ons)"/"(per ekor)"; varian Goreng/Kuah dan Hangat/Es dipecah jadi produk terpisah. Kepiting belum ada (harga tidak tertera). Resep/BOM tetap kosong sampai data resmi.
