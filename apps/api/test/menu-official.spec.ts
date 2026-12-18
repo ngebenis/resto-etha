@@ -24,11 +24,11 @@ describe('menu resmi', () => {
   });
   const N = OFFICIAL_MENU.reduce((n, g) => n + g.items.length, 0);
 
-  it('data menu: 81 produk, nama unik, harga bulat positif', () => {
-    expect(N).toBe(81);
+  it('data menu: 89 produk (81 berharga + 8 kepiting tanpa harga), nama unik', () => {
+    expect(N).toBe(89);
     const names = OFFICIAL_MENU.flatMap((g) => g.items.map((i) => i[0]));
     expect(new Set(names).size).toBe(N);
-    for (const g of OFFICIAL_MENU) for (const [, p] of g.items) expect(Number.isInteger(p) && p > 0).toBe(true);
+    for (const g of OFFICIAL_MENU) for (const [n, p, u] of g.items) expect(Number.isInteger(p) && (u ? p === 0 : p > 0)).toBe(true);
   });
 
   it('mengganti menu contoh, aman diulang, tidak menimpa harga owner dan produk buatan owner', async () => {
@@ -45,6 +45,8 @@ describe('menu resmi', () => {
     expect((await q(`SELECT count(*)::int n FROM products WHERE store_id=$S AND NOT is_sample AND is_active AND name <> 'Produk Owner Uji'`))[0].n).toBe(N);
     const nasi = (await q(`SELECT price::float8 p, is_sample FROM products WHERE store_id=$S AND name='Nasi Putih'`))[0];
     expect(nasi).toEqual({ p: 8000, is_sample: false });
+    const kep = (await q(`SELECT count(*)::int n FROM products WHERE store_id=$S AND name LIKE 'Kepiting %' AND price=0 AND NOT is_available`))[0].n;
+    expect(kep).toBe(8);
     const bar = (await q(`SELECT s.name FROM products p JOIN kitchen_stations s ON s.id=p.station_id WHERE p.store_id=$S AND p.name='Es Teh'`))[0];
     expect(bar.name).toBe('Dapur Minuman');
     expect((await q(`SELECT is_active FROM products WHERE store_id=$S AND name='Produk Owner Uji'`))[0].is_active).toBe(true);

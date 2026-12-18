@@ -26,7 +26,7 @@ docker compose run --rm api node dist/db/cli.js seed   # sekali
 ```
 - Buat rahasia: `openssl rand -base64 36` (dua nilai berbeda untuk `JWT_ACCESS_SECRET` dan `JWT_REFRESH_SECRET`; minimal 32 karakter).
 - `CORS_ORIGINS` = alamat POS/KDS/Admin yang dipakai browser, mis. `http://192.168.1.10:8080,http://192.168.1.10:8081,http://192.168.1.10:8082`. Untuk APK tablet tambahkan `http://localhost` (lihat `docs/android.md`).
-- API menjalankan migrasi otomatis saat start. Seed production hanya membuat 38 slot meja (docs/floor-plan.md), area, stasiun, role, satuan, dan user `owner` (tanpa user demo) dan memasang **menu resmi Santiga Seafood Abeng** (81 produk, `apps/api/src/db/menu-official.ts`). Kepiting belum ada karena lembar menu tidak mencantumkan harga: tambahkan lewat Admin.
+- API menjalankan migrasi otomatis saat start. Seed production hanya membuat 38 slot meja (docs/floor-plan.md), area, stasiun, role, satuan, dan user `owner` (tanpa user demo) dan memasang **menu resmi Santiga Seafood Abeng** (89 produk, `apps/api/src/db/menu-official.ts`). Kepiting (8 varian) dibuat berharga 0 dan "Habis": isi harga pasar dan tandai Tersedia di Admin saat ada.
 - Login pertama: `owner` + `SEED_OWNER_PASSWORD`, lalu ganti password.
 
 ## Layanan dan port

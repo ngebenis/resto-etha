@@ -4,9 +4,10 @@ import { Pool } from 'pg';
  * Menu resmi Santiga Seafood Abeng (dari file menu yang diberikan owner). Harga dalam Rupiah.
  * Menu bertanda "A/ B" pada lembar menu dipecah menjadi produk terpisah agar dapur melihat pesanan yang jelas.
  * Item per ons / per ekor: jumlah pesanan = jumlah ons/ekor.
- * BELUM ADA: Kepiting (lembar menu tidak mencantumkan harga) — tambahkan lewat Admin setelah harganya ditetapkan.
+ * Kepiting: harga mengikuti pasar dan stok tidak selalu ada, jadi dibuat harga 0 dan TIDAK TERSEDIA (elemen ketiga = true).
+ * Owner mengisi harga lalu menekan "Tersedia" di Admin saat kepiting ada; server menolak menjual produk tidak tersedia.
  */
-export const OFFICIAL_MENU: Array<{ category: string; bar?: boolean; items: Array<[string, number]> }> = [
+export const OFFICIAL_MENU: Array<{ category: string; bar?: boolean; items: Array<[string, number, boolean?]> }> = [
   { category: 'Nasi / Mie / Bihun / Kwetiau', items: [
     ['Nasi Putih', 8000], ['Nasi Putih Setengah', 5000], ['Nasi Goreng Seafood', 50000],
     ['Mie Goreng Seafood', 50000], ['Mie Kuah Seafood', 50000], ['Bihun Goreng Seafood', 50000], ['Bihun Kuah Seafood', 50000],
@@ -34,6 +35,9 @@ export const OFFICIAL_MENU: Array<{ category: string; bar?: boolean; items: Arra
     ['Tim Ikan Krapu (per ons)', 20000], ['Tim Ikan Kakap (per ons)', 20000], ['Ikan Krapu Tahu Tausi (per ons)', 20000],
     ['Ikan Krapu Telor Asin (per ons)', 20000], ['Ikan Krapu Lada Hitam (per ons)', 20000],
     ['Ikan Gurame Asam Manis (per ekor)', 150000], ['Ikan Gurame Telor Asin (per ekor)', 150000], ['Ikan Gurame Cabe Garam (per ekor)', 150000] ] },
+  { category: 'Kepiting', items: [
+    ['Kepiting Rebus', 0, true], ['Kepiting Bakar', 0, true], ['Kepiting Saos Padang', 0, true], ['Kepiting Saos Mentega', 0, true],
+    ['Kepiting Lada Hitam', 0, true], ['Kepiting Saos Tiram', 0, true], ['Kepiting Telor Asin', 0, true], ['Kepiting Goreng Bawang Putih', 0, true] ] },
   { category: 'Mantau', items: [['Mantau', 25000]] },
   { category: 'Minuman', bar: true, items: [
     ['Es Teh', 5000], ['Es Batu', 5000], ['Teh Manis Hangat', 8000], ['Es Teh Manis', 8000], ['Jeruk Hangat', 20000], ['Es Jeruk', 20000],
@@ -66,19 +70,19 @@ export async function applyOfficialMenu(pool: Pool, log: (m: string) => void = (
         `INSERT INTO product_categories(store_id, name, sort_order) VALUES ($1,$2,$3)
          ON CONFLICT (store_id, name) DO UPDATE SET sort_order = EXCLUDED.sort_order, is_active = true RETURNING id`, [store, g.category, order++])).rows[0].id;
       officialCats.push(g.category);
-      for (const [name, price] of g.items) {
+      for (const [name, price, unavailable] of g.items) {
         officialNames.push(name);
         const ex = (await c.query<{ id: string; is_sample: boolean; price: number }>('SELECT id, is_sample, price::float8 AS price FROM products WHERE store_id=$1 AND name=$2', [store, name])).rows[0];
         const station = g.bar ? bar : kitchen;
         if (!ex) {
           const id = (await c.query<{ id: string }>(
-            `INSERT INTO products(store_id, category_id, station_id, name, description, price, is_sample) VALUES ($1,$2,$3,$4,'',$5,false) RETURNING id`,
-            [store, catId, station, name, price])).rows[0].id;
+            `INSERT INTO products(store_id, category_id, station_id, name, description, price, is_sample, is_available) VALUES ($1,$2,$3,$4,$6,$5,false,$7) RETURNING id`,
+            [store, catId, station, name, price, unavailable ? 'Harga menyesuaikan pasar: isi harga lalu tandai Tersedia di Admin' : '', !unavailable])).rows[0].id;
           await c.query('INSERT INTO product_price_history(product_id, old_price, new_price) VALUES ($1,NULL,$2)', [id, price]);
           created++;
         } else if (ex.is_sample) {
-          await c.query(`UPDATE products SET category_id=$2, station_id=$3, price=$4, description='', is_sample=false, is_active=true, is_available=true, updated_at=now() WHERE id=$1`,
-            [ex.id, catId, station, price]);
+          await c.query(`UPDATE products SET category_id=$2, station_id=$3, price=$4, description='', is_sample=false, is_active=true, is_available=$5, updated_at=now() WHERE id=$1`,
+            [ex.id, catId, station, price, !unavailable]);
           if (ex.price !== price) await c.query('INSERT INTO product_price_history(product_id, old_price, new_price) VALUES ($1,$2,$3)', [ex.id, ex.price, price]);
           converted++;
         } else {
