@@ -28,7 +28,7 @@ describe('menu resmi', () => {
     expect(N).toBe(89);
     const names = OFFICIAL_MENU.flatMap((g) => g.items.map((i) => i[0]));
     expect(new Set(names).size).toBe(N);
-    for (const g of OFFICIAL_MENU) for (const [n, p, u] of g.items) expect(Number.isInteger(p) && (u ? p === 0 : p > 0)).toBe(true);
+    for (const g of OFFICIAL_MENU) for (const [_n, p, u] of g.items) expect(Number.isInteger(p) && (u ? p === 0 : p > 0)).toBe(true);
   });
 
   it('mengganti menu contoh, aman diulang, tidak menimpa harga owner dan produk buatan owner', async () => {
