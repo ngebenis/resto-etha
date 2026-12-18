@@ -72,7 +72,7 @@ export function OrderScreen({ orderId, onBack, onSwitch }: { orderId: string; on
   return (
     <div className="flex h-full flex-col md:flex-row">
       {/* Menu */}
-      <section className="flex min-h-0 flex-1 flex-col gap-2 p-3">
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-3">
         <div className="flex items-center gap-2">
           <button className="btn btn-ghost" onClick={onBack}>← Denah</button>
           <h2 className="text-xl font-bold">Meja {tableText(order) ?? 'Takeaway'} <span className="text-base font-normal text-slate-500">#{order.orderNo}</span></h2>
@@ -103,7 +103,7 @@ export function OrderScreen({ orderId, onBack, onSwitch }: { orderId: string; on
       </section>
 
       {/* Keranjang */}
-      <aside className="card m-3 flex max-h-[55vh] min-h-0 flex-col md:max-h-none md:w-96">
+      <aside className="card m-3 flex max-h-[55vh] min-h-0 shrink-0 flex-col md:max-h-none md:w-96">
         <div className="min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto p-3">
           {live.length === 0 && <p className="p-4 text-center text-slate-500">Belum ada pesanan. Pilih menu.</p>}
           {live.map((i) => (
