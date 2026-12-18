@@ -34,7 +34,7 @@ export async function recalcOrder(c: PoolClient, orderId: string, storeId: strin
 
 export async function loadOrder(q: Queryable, storeId: string, orderId: string) {
   const o = (await q.query(
-    `SELECT o.id, o.order_no AS "orderNo", o.table_id AS "tableId", t.table_number AS "tableNumber", o.status, o.guest_count AS "guestCount", o.note,
+    `SELECT o.id, o.order_no AS "orderNo", o.table_id AS "tableId", t.table_number AS "tableNumber", t.table_label AS "tableLabel", o.status, o.guest_count AS "guestCount", o.note,
             o.subtotal, o.discount, o.service_amount AS "serviceAmount", o.tax_amount AS "taxAmount", o.total, o.charge_snapshot AS charges,
             o.refunded_amount AS "refundedAmount", o.version, o.created_at AS "createdAt", o.closed_at AS "closedAt"
        FROM orders o LEFT JOIN dining_tables t ON t.id = o.table_id WHERE o.id=$1 AND o.store_id=$2`, [orderId, storeId])).rows[0];

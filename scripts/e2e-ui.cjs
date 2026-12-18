@@ -29,8 +29,8 @@ async function login(page, user, pass = 'demo123') {
 
   await login(kasir, 'kasir');
   await kasir.getByRole('button', { name: /^Meja 1 Kosong/ }).waitFor();
-  assert.equal(await kasir.getByRole('button', { name: /Kosong$/ }).count(), 17);
-  log('kasir login; denah menampilkan 17 meja kosong');
+  assert.equal(await kasir.getByRole('button', { name: /Kosong$/ }).count(), 38);
+  log('kasir login; denah menampilkan 38 slot meja kosong');
   await kasir.screenshot({ path: `${shots}/01-floor.png` });
 
   await login(kds, 'dapur');
@@ -79,7 +79,7 @@ async function login(page, user, pass = 'demo123') {
   await login(mgr2, 'owner', 'owner123');
   await mgr.getByRole('button', { name: /Edit layout/ }).click();
   await mgr2.getByRole('button', { name: /Edit layout/ }).click();
-  const t2 = mgr.getByRole('button', { name: /^Meja 2 / });
+  const t2 = mgr.getByRole('button', { name: /^Meja 2A / });
   const box = await t2.boundingBox();
   await mgr.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await mgr.mouse.down();
@@ -88,7 +88,7 @@ async function login(page, user, pass = 'demo123') {
   await mgr.getByText('Belum disimpan').waitFor();
   await mgr.screenshot({ path: `${shots}/05-layout-edit.png` });
   // manager 2 juga mengubah meja yang sama
-  const t3 = mgr2.getByRole('button', { name: /^Meja 3 / });
+  const t3 = mgr2.getByRole('button', { name: /^Meja 2B / });
   const b3 = await t3.boundingBox();
   await mgr2.mouse.move(b3.x + b3.width / 2, b3.y + b3.height / 2);
   await mgr2.mouse.down();
@@ -102,7 +102,7 @@ async function login(page, user, pass = 'demo123') {
   log('manager 2 mendapat peringatan konflik (revision usang) alih-alih menimpa');
   await mgr2.screenshot({ path: `${shots}/06-layout-conflict.png` });
   // kasir (tablet lain) menerima layout baru via realtime tanpa reload
-  const pos = await kasir.getByRole('button', { name: /^Meja 2 / }).boundingBox();
+  const pos = await kasir.getByRole('button', { name: /^Meja 2A / }).boundingBox();
   assert.ok(pos.x > 0);
   // ===== Refund oleh manager atas order lunas =====
   const rf = await mk(POS);

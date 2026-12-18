@@ -1,3 +1,4 @@
+import { buildFloorLayout } from './floor-layout';
 import bcrypt from 'bcryptjs';
 import { Pool } from 'pg';
 import { PERMISSIONS, Permission } from '@resto/shared';
@@ -59,13 +60,12 @@ export async function seed(pool: Pool, cfg: AppConfig, log: (m: string) => void 
     const area = (await c.query<{ id: string }>(
       `INSERT INTO dining_areas(store_id, name) VALUES ($1,'Area Utama')
        ON CONFLICT (store_id, name) DO UPDATE SET name = EXCLUDED.name RETURNING id`, [store])).rows[0].id;
-    for (let n = 1; n <= 17; n++) {
-      const col = (n - 1) % 6;
-      const row = Math.floor((n - 1) / 6);
+    // Denah standar Resto Etha (38 slot meja, lihat floor-layout.ts). Hanya menambah yang belum ada; tidak menimpa posisi/label yang sudah diatur.
+    for (const t of buildFloorLayout()) {
       await c.query(
-        `INSERT INTO dining_tables(store_id, area_id, table_number, capacity, shape, position_x, position_y, width, height)
-         VALUES ($1,$2,$3,4,$4,$5,$6,100,100) ON CONFLICT (store_id, table_number) DO NOTHING`,
-        [store, area, n, n % 3 === 0 ? 'ROUND' : 'SQUARE', 30 + col * 140, 30 + row * 140]);
+        `INSERT INTO dining_tables(store_id, area_id, table_number, table_label, capacity, shape, position_x, position_y, width, height)
+         VALUES ($1,$2,$3,$4,$5,'RECT',$6,$7,$8,$9) ON CONFLICT DO NOTHING`,
+        [store, area, t.n, t.label, t.capacity, t.x, t.y, t.w, t.h]);
     }
     const station = (await c.query<{ id: string }>(
       `INSERT INTO kitchen_stations(store_id, name) VALUES ($1,'Dapur Utama')
@@ -148,4 +148,42 @@ async function seedSampleMenu(c: { query: Pool['query'] }, store: string, statio
     `INSERT INTO product_price_history(product_id, old_price, new_price)
      SELECT p.id, NULL, p.price FROM products p WHERE p.store_id=$1
         AND NOT EXISTS (SELECT 1 FROM product_price_history h WHERE h.product_id=p.id AND h.new_price=p.price)`, [store]);
+}
+
+/**
+ * Terapkan denah standar Resto Etha ke database yang sudah berisi meja lama (mis. 17 meja demo bernomor 1-17):
+ * mengubah label, posisi, ukuran, dan bentuk meja nomor 1-38 dan menambahkan yang belum ada. Meja di luar 1-38 tidak disentuh.
+ * Ditolak bila ada order aktif (OPEN/WAITING_PAYMENT) agar tidak mengubah arti meja yang sedang dipakai.
+ */
+export async function applyFloorLayout(pool: Pool, cfg: AppConfig, log: (m: string) => void = () => undefined): Promise<void> {
+  const c = await pool.connect();
+  try {
+    await c.query('BEGIN');
+    const store = (await c.query<{ id: string }>('SELECT id FROM stores WHERE code=$1 FOR UPDATE', [STORE_CODE])).rows[0]?.id;
+    if (!store) throw new Error('Toko belum ada: jalankan db:seed dulu');
+    const active = (await c.query<{ n: number }>(`SELECT count(*)::int AS n FROM orders WHERE store_id=$1 AND status IN ('OPEN','WAITING_PAYMENT')`, [store])).rows[0].n;
+    if (active > 0) throw new Error(`Masih ada ${active} order aktif. Selesaikan atau batalkan dulu, lalu ulangi.`);
+    const area = (await c.query<{ id: string }>(
+      `INSERT INTO dining_areas(store_id, name) VALUES ($1,'Area Utama') ON CONFLICT (store_id, name) DO UPDATE SET name = EXCLUDED.name RETURNING id`, [store])).rows[0].id;
+    // label sementara agar tidak bentrok saat tukar posisi
+    await c.query(`UPDATE dining_tables SET table_label = '~' || table_number::text WHERE store_id=$1 AND table_number BETWEEN 1 AND 38`, [store]);
+    let created = 0; let updated = 0;
+    for (const t of buildFloorLayout()) {
+      const r = await c.query(
+        `UPDATE dining_tables SET table_label=$3, area_id=$4, shape='RECT', position_x=$5, position_y=$6, width=$7, height=$8, status = CASE WHEN status='DISABLED' THEN 'EMPTY' ELSE status END,
+                layout_version = layout_version + 1, updated_at = now()
+          WHERE store_id=$1 AND table_number=$2`, [store, t.n, t.label, area, t.x, t.y, t.w, t.h]);
+      if (r.rowCount) { updated++; continue; }
+      await c.query(
+        `INSERT INTO dining_tables(store_id, area_id, table_number, table_label, capacity, shape, position_x, position_y, width, height) VALUES ($1,$2,$3,$4,$5,'RECT',$6,$7,$8,$9)`,
+        [store, area, t.n, t.label, t.capacity, t.x, t.y, t.w, t.h]);
+      created++;
+    }
+    const rev = (await c.query<{ r: number }>('UPDATE stores SET layout_revision = layout_revision + 1 WHERE id=$1 RETURNING layout_revision AS r', [store])).rows[0].r;
+    await c.query(`INSERT INTO audit_logs(store_id, action, entity_type, entity_id, metadata) VALUES ($1::uuid,'table.layout.standard_applied','store',$1::text,$2::jsonb)`, [store, JSON.stringify({ revision: rev, updated, created })]);
+    await c.query('COMMIT');
+    log(`denah standar diterapkan: ${updated} meja diperbarui, ${created} ditambahkan (revisi ${rev})`);
+  } catch (e) {
+    await c.query('ROLLBACK'); throw e;
+  } finally { c.release(); }
 }

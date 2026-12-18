@@ -154,7 +154,7 @@ function Voids({ d }: { d: Rep }) {
   return (
     <div className="space-y-4">
       <p className="text-sm text-slate-600">{String(t.cancelledOrders)} order batal · {String(t.cancelledItems)} item batal · {String(t.refunds)} refund senilai <strong>{rp(t.refundAmount)}</strong></p>
-      <section><h3 className="font-semibold">Order dibatalkan</h3><Table rows={co} cols={[['orderNo', 'No.'], ['tableNumber', 'Meja'], ['at', 'Waktu', dt], ['reason', 'Alasan'], ['byName', 'Oleh']]} /></section>
+      <section><h3 className="font-semibold">Order dibatalkan</h3><Table rows={co} cols={[['orderNo', 'No.'], ['tableLabel', 'Meja'], ['at', 'Waktu', dt], ['reason', 'Alasan'], ['byName', 'Oleh']]} /></section>
       <section><h3 className="font-semibold">Item dibatalkan</h3><Table rows={ci} cols={[['orderNo', 'Order'], ['name', 'Item'], ['quantity', 'Qty'], ['value', 'Nilai', rp], ['reason', 'Alasan'], ['byName', 'Oleh'], ['at', 'Waktu', dt]]} /></section>
       <section><h3 className="font-semibold">Refund</h3><Table rows={rf} cols={[['orderNo', 'Order'], ['method', 'Metode'], ['amount', 'Nilai', rp], ['reason', 'Alasan'], ['byName', 'Oleh'], ['at', 'Waktu', dt]]} /></section>
       <p className="text-xs text-slate-500">{String(d.note)}</p>

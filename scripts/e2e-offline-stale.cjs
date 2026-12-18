@@ -45,13 +45,13 @@ const call = async (tok, m, p, body) => (await fetch(`${API}${p}`, { method: m, 
     await page.getByPlaceholder('Password').fill('demo123');
     await page.getByRole('button', { name: 'Masuk', exact: true }).click();
     await page.getByRole('button', { name: /^Meja 1 Kosong/ }).waitFor();
-    await page.getByRole('button', { name: /^Meja 9 Kosong/ }).click();
+    await page.getByRole('button', { name: /^Meja 5B Kosong/ }).click();
     await page.getByText('Pilih menu').waitFor();
     await page.getByRole('button', { name: '← Denah' }).click();
     await page.getByRole('button', { name: /^Meja 1 Kosong/ }).waitFor();
     await stopApi();
     await page.getByText(/Offline/).first().waitFor({ timeout: 20000 });
-    await page.getByRole('button', { name: /^Meja 4 Kosong/ }).click();
+    await page.getByRole('button', { name: /^Meja 3A Kosong/ }).click();
     await page.getByText('Pilih menu').waitFor();
     await page.getByRole('button', { name: /Nasi Putih/ }).first().click();
     await page.getByRole('button', { name: '← Denah' }).click();

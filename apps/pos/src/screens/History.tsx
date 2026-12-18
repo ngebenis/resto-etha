@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { OrderSummary } from '@resto/api-client';
-import { formatRupiah } from '@resto/shared';
+import { formatRupiah, tableText } from '@resto/shared';
 import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 
@@ -17,7 +17,7 @@ export function History({ onOpen, onBack }: { onOpen: (id: string) => void; onBa
         <ul className="divide-y divide-slate-100">
           {rows?.map((o) => (
             <li key={o.id}><button className="flex w-full items-center gap-3 p-4 text-left active:bg-slate-50" onClick={() => onOpen(o.id)}>
-              <span className="font-semibold">#{o.orderNo}</span><span className="text-slate-500">Meja {o.tableNumber ?? '-'}</span>
+              <span className="font-semibold">#{o.orderNo}</span><span className="text-slate-500">Meja {tableText(o) ?? '-'}</span>
               <span className="text-slate-500">{new Date(o.createdAt).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' })}</span>
               {o.refundedAmount > 0 && <span className="rounded-full bg-red-100 px-2 py-0.5 text-sm text-red-800">Refund {formatRupiah(o.refundedAmount)}</span>}
               <span className="ml-auto text-lg font-semibold">{formatRupiah(o.total)}</span>

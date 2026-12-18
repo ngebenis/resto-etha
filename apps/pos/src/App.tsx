@@ -105,7 +105,7 @@ export default function App() {
       {syncOpen && <SyncModal onClose={() => setSyncOpen(false)} />}
       <Toast />
       {choose && (
-        <Modal title={`Meja ${choose.tableNumber}: pilih tagihan`} onClose={() => { setChoose(null); setChooseList([]); }}>
+        <Modal title={`Meja ${choose.tableLabel}: pilih tagihan`} onClose={() => { setChoose(null); setChooseList([]); }}>
           <div className="space-y-2">
             {chooseList.map((o) => (
               <button key={o.id} className="btn btn-ghost w-full justify-between" onClick={() => { setOrderId(o.id); setChoose(null); setChooseList([]); }}>

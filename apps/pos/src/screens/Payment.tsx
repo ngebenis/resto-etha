@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { CashSession, Order } from '@resto/api-client';
-import { formatRupiah } from '@resto/shared';
+import { formatRupiah, tableText } from '@resto/shared';
 import { api, uuid } from '../lib/api';
 import { useApp } from '../lib/store';
 import { Modal } from '../lib/ui';
@@ -32,7 +32,7 @@ export function PaymentModal({ order, onClose, onPaid }: { order: Order; onClose
   };
 
   return (
-    <Modal title={`Pembayaran — Meja ${order.tableNumber ?? '-'}`} onClose={onClose} wide>
+    <Modal title={`Pembayaran — Meja ${tableText(order) ?? '-'}`} onClose={onClose} wide>
       <div className="mb-4 rounded-xl bg-slate-100 p-4">
         {order.charges.length > 0 && (
           <div className="mb-2 space-y-0.5 text-sm text-slate-600">

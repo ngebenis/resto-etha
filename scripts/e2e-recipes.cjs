@@ -69,7 +69,7 @@ const login = async (u, p) => (await call(null, 'POST', '/auth/login', { usernam
     log('item matang dibatalkan: stok tetap 800 g, porsi siap saji tercatat');
 
     await pos.getByRole('button', { name: /← Denah/ }).click();
-    await pos.getByRole('button', { name: /^Meja 2 Kosong/ }).click();
+    await pos.getByRole('button', { name: /^Meja 2A Kosong/ }).click();
     await pos.getByText('Pilih menu').waitFor();
     await pos.getByRole('button', { name: /Cumi Saus Padang/ }).first().click();
     await pos.getByRole('button', { name: /Kirim ke dapur/ }).click();

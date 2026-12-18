@@ -136,13 +136,13 @@ export async function discardOrder(orderId: string) {
 }
 
 /** Untuk konflik meja: ganti meja pada operasi pembuatan order lalu kirim ulang. */
-export async function changeOrderTable(orderId: string, tableId: string, tableNumber: number) {
+export async function changeOrderTable(orderId: string, tableId: string, tableNumber: number, tableLabel?: string) {
   const rows = (await outboxAll()).filter((r) => r.order_id === orderId);
   const open = rows.find((r) => r.operation_type === 'ORDER_OPEN');
   if (!open) throw new Error('Operasi pembuatan order tidak ditemukan');
   await outboxPut({ ...open, payload: { ...open.payload, tableId } });
   const o = await getOrder(orderId);
-  if (o) await putOrder({ ...o, tableId, tableNumber });
+  if (o) await putOrder({ ...o, tableId, tableNumber, tableLabel: tableLabel ?? String(tableNumber) });
   await retryOrder(orderId);
 }
 

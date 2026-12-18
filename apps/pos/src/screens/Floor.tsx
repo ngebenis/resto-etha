@@ -176,7 +176,7 @@ export function Floor({ onOpenTable }: { onOpenTable: (t: DiningTable) => void }
             return (
               <button
                 key={t.id}
-                aria-label={`Meja ${t.tableNumber} ${st.label}`}
+                aria-label={`Meja ${t.tableLabel} ${st.label}`}
                 onPointerDown={(e) => onDown(e, t)}
                 onPointerMove={onMove}
                 onPointerUp={() => (drag.current = null)}
@@ -186,7 +186,7 @@ export function Floor({ onOpenTable }: { onOpenTable: (t: DiningTable) => void }
                 style={{ left: t.positionX * scale, top: t.positionY * scale, width: t.width * scale, height: t.height * scale, touchAction: editing ? 'none' : 'auto' }}
                 className={`absolute flex flex-col items-center justify-center border-2 text-center leading-tight shadow-sm ${st.cls} ${t.shape === 'ROUND' ? 'rounded-full' : 'rounded-xl'} ${editing ? 'cursor-move' : 'active:scale-95'} ${isSel ? 'ring-4 ring-sky-500' : ''}`}
               >
-                <span className="font-bold" style={{ fontSize: Math.max(14, 24 * scale) }}>{t.tableNumber}</span>
+                <span className="font-bold" style={{ fontSize: Math.max(14, 24 * scale) }}>{t.tableLabel}</span>
                 <span style={{ fontSize: Math.max(10, 13 * scale) }}>{st.icon} {st.label}</span>
                 {!editing && t.activeOrderTotal != null && t.activeOrderTotal > 0 && <span style={{ fontSize: Math.max(10, 12 * scale) }}>{formatRupiah(t.activeOrderTotal)}</span>}
               </button>
@@ -199,7 +199,7 @@ export function Floor({ onOpenTable }: { onOpenTable: (t: DiningTable) => void }
         <div className="card flex flex-wrap items-center gap-3 p-3">
           {sel && selTable ? (
             <>
-              <strong>Meja {selTable.tableNumber}</strong>
+              <strong>Meja {selTable.tableLabel}</strong>
               <label className="flex items-center gap-1">Bentuk
                 <select className="rounded-lg border border-slate-300 p-2" value={sel.shape} onChange={(e) => patchSel({ shape: e.target.value as TableShape })}>
                   {TABLE_SHAPE.map((s) => <option key={s} value={s}>{s === 'ROUND' ? 'Bulat' : s === 'SQUARE' ? 'Persegi' : 'Persegi panjang'}</option>)}

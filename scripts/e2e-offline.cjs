@@ -47,7 +47,7 @@ const call = async (tok, m, p, body) => (await fetch(`${API}${p}`, { method: m, 
     await page.getByRole('button', { name: /^Meja 1 Kosong/ }).waitFor();
     log('kasir login online; denah & menu ter-cache');
     // buka layar order sekali agar katalog (menu+harga) tersimpan di perangkat, lalu kembali
-    await page.getByRole('button', { name: /^Meja 9 Kosong/ }).click();
+    await page.getByRole('button', { name: /^Meja 5B Kosong/ }).click();
     await page.getByText('Pilih menu').waitFor();
     await page.getByRole('button', { name: '← Denah' }).click();
     await page.getByRole('button', { name: /^Meja 1 Kosong/ }).waitFor();
@@ -59,7 +59,7 @@ const call = async (tok, m, p, body) => (await fetch(`${API}${p}`, { method: m, 
     await page.screenshot({ path: `${shots}/off-01-floor-offline.png` });
 
     // ===== order offline di meja 4 =====
-    await page.getByRole('button', { name: /^Meja 4 Kosong/ }).click();
+    await page.getByRole('button', { name: /^Meja 3A Kosong/ }).click();
     await page.getByText('Pilih menu').waitFor();
     for (const n of ['Cumi Saus Padang', 'Cumi Saus Padang', 'Nasi Putih']) await page.getByRole('button', { name: new RegExp(n) }).first().click();
     await page.getByText('Rp95.000').first().waitFor();
@@ -72,19 +72,19 @@ const call = async (tok, m, p, body) => (await fetch(`${API}${p}`, { method: m, 
     // reload saat offline: data harus tetap ada (IndexedDB)
     await page.reload();
     await page.getByRole('button', { name: /^Meja 1 Kosong/ }).waitFor({ timeout: 20000 });
-    await page.getByRole('button', { name: /^Meja 4 Terisi/ }).waitFor();
+    await page.getByRole('button', { name: /^Meja 3A Terisi/ }).waitFor();
     log('reload saat offline: sesi, denah, dan order lokal tetap ada; meja 4 tampil Terisi');
-    await page.getByRole('button', { name: /^Meja 4 Terisi/ }).click();
+    await page.getByRole('button', { name: /^Meja 3A Terisi/ }).click();
     await page.getByText('Rp95.000').first().waitFor();
     await page.getByRole('button', { name: '← Denah' }).click();
 
     // order kedua offline di meja 6 (akan bentrok), dan Es Teh (harga akan berubah)
-    await page.getByRole('button', { name: /^Meja 6 Kosong/ }).click();
+    await page.getByRole('button', { name: /^Meja 4A Kosong/ }).click();
     await page.getByText('Pilih menu').waitFor();
     await page.getByRole('button', { name: 'Minuman' }).click();
     await page.getByRole('button', { name: /Es Teh/ }).click();
     await page.getByRole('button', { name: '← Denah' }).click();
-    await page.getByRole('button', { name: /^Meja 7 Kosong/ }).click();
+    await page.getByRole('button', { name: /^Meja 4B Kosong/ }).click();
     await page.getByText('Pilih menu').waitFor();
     await page.getByRole('button', { name: 'Minuman' }).click();
     await page.getByRole('button', { name: /Es Teh/ }).click();

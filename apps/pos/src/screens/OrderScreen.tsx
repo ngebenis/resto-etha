@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Catalog, DiningTable, Order, OrderItem } from '@resto/api-client';
-import { formatRupiah } from '@resto/shared';
+import { formatRupiah, tableText } from '@resto/shared';
 import { api, ApiError, uuid } from '../lib/api';
 import * as data from '../offline/data';
 import { useApp } from '../lib/store';
@@ -75,7 +75,7 @@ export function OrderScreen({ orderId, onBack, onSwitch }: { orderId: string; on
       <section className="flex min-h-0 flex-1 flex-col gap-2 p-3">
         <div className="flex items-center gap-2">
           <button className="btn btn-ghost" onClick={onBack}>← Denah</button>
-          <h2 className="text-xl font-bold">Meja {order.tableNumber ?? 'Takeaway'} <span className="text-base font-normal text-slate-500">#{order.orderNo}</span></h2>
+          <h2 className="text-xl font-bold">Meja {tableText(order) ?? 'Takeaway'} <span className="text-base font-normal text-slate-500">#{order.orderNo}</span></h2>
           <StatusBadge status={order.status} />
         </div>
         {siblings.length > 0 && (
@@ -231,7 +231,7 @@ function StatusBadge({ status }: { status: Order['status'] }) {
   return <span className={`rounded-full px-3 py-1 text-sm font-medium ${c}`}>{l}</span>;
 }
 
-interface ActiveOrder { id: string; orderNo: string; tableNumber: number | null; status: string; total: number }
+interface ActiveOrder { id: string; orderNo: string; tableNumber: number | null; tableLabel?: string | null; status: string; total: number }
 
 function SplitModal({ order, onClose, onDone }: { order: Order; onClose: () => void; onDone: (orderNo: string) => void }) {
   const fail = useApp((s) => s.fail);
@@ -276,10 +276,10 @@ function MergeModal({ order, onClose, onDone }: { order: Order; onClose: () => v
       <div className="space-y-2">
         {list?.map((o) => (
           <button key={o.id} disabled={busy} className="btn btn-ghost w-full justify-between" onClick={async () => {
-            if (!confirm(`Gabungkan #${o.orderNo} (meja ${o.tableNumber ?? 'takeaway'}, ${formatRupiah(o.total)}) ke #${order.orderNo}?`)) return;
+            if (!confirm(`Gabungkan #${o.orderNo} (meja ${tableText(o) ?? 'takeaway'}, ${formatRupiah(o.total)}) ke #${order.orderNo}?`)) return;
             setBusy(true);
             try { await api.post(`/orders/${order.id}/merge`, { sourceOrderId: o.id }); onDone(); } catch (e) { fail(e); } finally { setBusy(false); }
-          }}><span>Meja {o.tableNumber ?? 'takeaway'} · #{o.orderNo}</span><strong>{formatRupiah(o.total)}</strong></button>
+          }}><span>Meja {tableText(o) ?? 'takeaway'} · #{o.orderNo}</span><strong>{formatRupiah(o.total)}</strong></button>
         ))}
       </div>
     </Modal>
@@ -295,9 +295,9 @@ function MoveModal({ orderId, onClose, onMoved }: { orderId: string; onClose: ()
       <div className="grid grid-cols-4 gap-2">
         {tables.filter((t) => t.status === 'EMPTY').map((t) => (
           <button key={t.id} className="btn btn-ghost !min-h-16 text-xl" onClick={async () => {
-            try { await api.post(`/orders/${orderId}/move-table`, { toTableId: t.id }); notify(`Dipindah ke meja ${t.tableNumber}`); onMoved(); }
+            try { await api.post(`/orders/${orderId}/move-table`, { toTableId: t.id }); notify(`Dipindah ke meja ${t.tableLabel}`); onMoved(); }
             catch (e) { fail(e instanceof ApiError ? e : e); }
-          }}>{t.tableNumber}</button>
+          }}>{t.tableLabel}</button>
         ))}
       </div>
       {tables.every((t) => t.status !== 'EMPTY') && <p className="text-slate-500">Tidak ada meja kosong.</p>}

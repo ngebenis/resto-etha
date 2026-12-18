@@ -24,14 +24,15 @@ afterAll(async () => {
 
 describe('migrasi & constraint pada database kosong', () => {
   it('up -> seed (dua kali, idempotent) -> down -> up', async () => {
-    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds', '0003_sync', '0004_printing', '0005_inventory', '0006_expenses', '0007_payroll', '0008_payroll_meals', '0009_split_merge', '0010_recipes', '0011_bluetooth_printers', '0012_printer_columns', '0013_cashflow_bank', '0014_non_cash_costs', '0015_consignment', '0016_expense_groups', '0017_cash_out_bank_import', '0018_expense_attachments', '0019_cash_approval_requests', '0020_refund_disposition', '0021_modifier_stock', '0022_costing']);
+    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds', '0003_sync', '0004_printing', '0005_inventory', '0006_expenses', '0007_payroll', '0008_payroll_meals', '0009_split_merge', '0010_recipes', '0011_bluetooth_printers', '0012_printer_columns', '0013_cashflow_bank', '0014_non_cash_costs', '0015_consignment', '0016_expense_groups', '0017_cash_out_bank_import', '0018_expense_attachments', '0019_cash_approval_requests', '0020_refund_disposition', '0021_modifier_stock', '0022_costing', '0023_table_labels']);
     expect(await migrateUp(pool)).toEqual([]);
     await seed(pool, cfg);
     await seed(pool, cfg);
-    expect((await pool.query('SELECT count(*)::int n FROM dining_tables')).rows[0].n).toBe(17);
+    expect((await pool.query('SELECT count(*)::int n FROM dining_tables')).rows[0].n).toBe(38);
     expect((await pool.query('SELECT count(*)::int n FROM roles')).rows[0].n).toBe(7);
     expect((await pool.query('SELECT count(*)::int n FROM units_of_measure')).rows[0].n).toBe(5);
     expect((await pool.query('SELECT count(*)::int n FROM users')).rows[0].n).toBe(4);
+    expect(await migrateDown(pool)).toBe('0023_table_labels');
     expect(await migrateDown(pool)).toBe('0022_costing');
     expect(await migrateDown(pool)).toBe('0021_modifier_stock');
     expect(await migrateDown(pool)).toBe('0020_refund_disposition');
@@ -62,7 +63,7 @@ describe('migrasi & constraint pada database kosong', () => {
     expect((await pool.query(`SELECT count(*)::int n FROM information_schema.tables WHERE table_name='refunds'`)).rows[0].n).toBe(0);
     expect(await migrateDown(pool)).toBe('0001_init');
     expect((await pool.query(`SELECT count(*)::int n FROM information_schema.tables WHERE table_schema='public' AND table_name <> 'schema_migrations'`)).rows[0].n).toBe(0);
-    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds', '0003_sync', '0004_printing', '0005_inventory', '0006_expenses', '0007_payroll', '0008_payroll_meals', '0009_split_merge', '0010_recipes', '0011_bluetooth_printers', '0012_printer_columns', '0013_cashflow_bank', '0014_non_cash_costs', '0015_consignment', '0016_expense_groups', '0017_cash_out_bank_import', '0018_expense_attachments', '0019_cash_approval_requests', '0020_refund_disposition', '0021_modifier_stock', '0022_costing']);
+    expect(await migrateUp(pool)).toEqual(['0001_init', '0002_refunds', '0003_sync', '0004_printing', '0005_inventory', '0006_expenses', '0007_payroll', '0008_payroll_meals', '0009_split_merge', '0010_recipes', '0011_bluetooth_printers', '0012_printer_columns', '0013_cashflow_bank', '0014_non_cash_costs', '0015_consignment', '0016_expense_groups', '0017_cash_out_bank_import', '0018_expense_attachments', '0019_cash_approval_requests', '0020_refund_disposition', '0021_modifier_stock', '0022_costing', '0023_table_labels']);
     await seed(pool, cfg);
   });
 
@@ -128,7 +129,7 @@ describe('migrasi & constraint pada database kosong', () => {
     const cat = (await pool.query('SELECT id FROM product_categories LIMIT 1')).rows[0].id;
     await expect(pool.query(`INSERT INTO products(store_id, category_id, name, price) VALUES ($1,$2,'X',-1)`, [store, cat])).rejects.toMatchObject({ code: '23514' });
     const area = (await pool.query('SELECT id FROM dining_areas LIMIT 1')).rows[0].id;
-    await expect(pool.query(`INSERT INTO dining_tables(store_id, area_id, table_number) VALUES ($1,$2,1)`, [store, area])).rejects.toMatchObject({ code: '23505' });
+    await expect(pool.query(`INSERT INTO dining_tables(store_id, area_id, table_number, table_label) VALUES ($1,$2,1,'zz')`, [store, area])).rejects.toMatchObject({ code: '23505' });
 
     const user = (await pool.query(`SELECT id FROM users WHERE username='kasir'`)).rows[0].id;
     const table = (await pool.query('SELECT id FROM dining_tables WHERE table_number=1')).rows[0].id;

@@ -120,8 +120,8 @@ export class PrintService implements OnModuleInit, OnModuleDestroy {
   }
 
   async enqueueKitchen(storeId: string, ticketId: string) {
-    const t = (await this.db.query<{ order_id: string; station_id: string; batch_no: number; station: string; order_no: string; table_number: number | null }>(
-      `SELECT k.order_id, k.station_id, k.batch_no, s.name AS station, o.order_no, dt.table_number
+    const t = (await this.db.query<{ order_id: string; station_id: string; batch_no: number; station: string; order_no: string; table_label: string | null }>(
+      `SELECT k.order_id, k.station_id, k.batch_no, s.name AS station, o.order_no, dt.table_label
          FROM kitchen_tickets k JOIN kitchen_stations s ON s.id=k.station_id JOIN orders o ON o.id=k.order_id LEFT JOIN dining_tables dt ON dt.id=o.table_id
         WHERE k.id=$1 AND k.store_id=$2`, [ticketId, storeId])).rows[0];
     if (!t) return;
@@ -132,7 +132,7 @@ export class PrintService implements OnModuleInit, OnModuleDestroy {
       `SELECT i.product_name AS name, i.quantity, i.note,
               COALESCE((SELECT json_agg(m.name ORDER BY m.name) FROM order_item_modifiers m WHERE m.order_item_id=i.id), '[]'::json) AS modifiers
          FROM kitchen_ticket_items ki JOIN order_items i ON i.id=ki.order_item_id WHERE ki.ticket_id=$1 ORDER BY i.created_at, i.id`, [ticketId])).rows;
-    const data: KitchenTicketData = { stationName: t.station, orderNo: t.order_no, tableLabel: t.table_number ? `Meja ${t.table_number}` : 'Takeaway', batchNo: t.batch_no, printedAt: await this.fmtTime(this.db, storeId), items };
+    const data: KitchenTicketData = { stationName: t.station, orderNo: t.order_no, tableLabel: t.table_label ? `Meja ${t.table_label}` : 'Takeaway', batchNo: t.batch_no, printedAt: await this.fmtTime(this.db, storeId), items };
     for (const p of printers) {
       const doc = renderKitchenTicket(data, p.paper_width_mm, p.columns);
       await this.insertJob(this.db, { storeId, printerId: p.id, kind: 'KITCHEN', orderId: t.order_id, ticketId, bytes: doc.toBytes(), preview: doc.plainText() });
@@ -149,7 +149,7 @@ export class PrintService implements OnModuleInit, OnModuleDestroy {
     const names = (await this.db.query<{ store: string; cashier: string | null }>(
       `SELECT s.name AS store, (SELECT u.full_name FROM payments p JOIN users u ON u.id=COALESCE(p.verified_by,p.created_by) WHERE p.id=$2) AS cashier FROM stores s WHERE s.id=$1`, [storeId, pay.id])).rows[0];
     return {
-      storeName: names.store, orderNo: o.orderNo, tableLabel: o.tableNumber ? `Meja ${o.tableNumber}` : 'Takeaway', printedAt: await this.fmtTime(this.db, storeId), cashier: names.cashier ?? '-',
+      storeName: names.store, orderNo: o.orderNo, tableLabel: o.tableLabel ? `Meja ${o.tableLabel}` : 'Takeaway', printedAt: await this.fmtTime(this.db, storeId), cashier: names.cashier ?? '-',
       items: (o.items as { name: string; quantity: number; unitPrice: number; lineTotal: number; note: string | null; status: string; modifiers: { name: string }[] }[])
         .filter((i) => i.status !== 'CANCELLED').map((i) => ({ name: i.name, quantity: i.quantity, unitPrice: i.unitPrice, lineTotal: i.lineTotal, note: i.note, modifiers: i.modifiers.map((m) => m.name) })),
       subtotal: o.subtotal, discount: o.discount, charges: o.charges ?? [], total: o.total,

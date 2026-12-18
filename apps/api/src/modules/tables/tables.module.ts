@@ -24,12 +24,15 @@ class SaveLayoutDto {
 }
 class CreateTableDto {
   @IsInt() @Min(1) @Max(9999) tableNumber!: number;
+  /** Label tampil (mis. "2A", "1T"). Kosong = nomor meja. Unik per toko. */
+  @IsOptional() @IsString() @MinLength(1) @MaxLength(12) label?: string;
   @IsUUID() areaId!: string;
   @IsOptional() @IsString() @MaxLength(60) name?: string;
   @IsOptional() @IsInt() @Min(1) @Max(100) capacity?: number;
   @IsOptional() @IsIn(TABLE_SHAPE as unknown as string[]) shape?: TableShape;
 }
 class PatchTableDto {
+  @IsOptional() @IsString() @MinLength(1) @MaxLength(12) label?: string;
   @IsOptional() @IsString() @MaxLength(60) name?: string;
   @IsOptional() @IsInt() @Min(1) @Max(100) capacity?: number;
   @IsOptional() @IsUUID() areaId?: string;
@@ -50,7 +53,7 @@ const AREA_SQL = `
     FROM dining_areas a WHERE a.store_id = $1`;
 
 const TABLE_SQL = `
-  SELECT t.id, t.table_number AS "tableNumber", t.name, t.area_id AS "areaId", t.capacity, t.shape,
+  SELECT t.id, t.table_number AS "tableNumber", t.table_label AS "tableLabel", t.name, t.area_id AS "areaId", t.capacity, t.shape,
          t.position_x AS "positionX", t.position_y AS "positionY", t.width, t.height, t.status,
          t.layout_version AS "layoutVersion",
          ao.id AS "activeOrderId", COALESCE(ao.total_all, NULL) AS "activeOrderTotal", COALESCE(ao.n, 0)::int AS "activeOrderCount"
@@ -112,11 +115,11 @@ export class TablesService {
       await this.requireActiveArea(c, actor.storeId, dto.areaId);
       const n = (await c.query<{ n: number }>('SELECT count(*)::int AS n FROM dining_tables WHERE store_id=$1', [actor.storeId])).rows[0].n;
       const t = (await c.query<{ id: string }>(
-        `INSERT INTO dining_tables(store_id, area_id, table_number, name, capacity, shape, position_x, position_y)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-        [actor.storeId, dto.areaId, dto.tableNumber, dto.name ?? null, dto.capacity ?? null, dto.shape ?? 'SQUARE', 30 + (n % 6) * 140, 30 + Math.floor(n / 6) * 140])).rows[0];
+        `INSERT INTO dining_tables(store_id, area_id, table_number, table_label, name, capacity, shape, position_x, position_y)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+        [actor.storeId, dto.areaId, dto.tableNumber, (dto.label ?? String(dto.tableNumber)).trim(), dto.name ?? null, dto.capacity ?? null, dto.shape ?? 'SQUARE', 30 + (n % 6) * 140, 30 + Math.floor(n / 6) * 140])).rows[0];
       const revision = await this.bumpRevision(c, actor.storeId);
-      await this.audit.log(actor, actor.storeId, 'table.created', 'dining_table', t.id, { tableNumber: dto.tableNumber }, c);
+      await this.audit.log(actor, actor.storeId, 'table.created', 'dining_table', t.id, { tableNumber: dto.tableNumber, label: dto.label ?? String(dto.tableNumber) }, c);
       return { id: t.id, revision };
     });
     this.ws.emit(actor.storeId, WS_EVENTS.TABLE_LAYOUT_UPDATED, actor.storeId, { revision: row.revision }, row.revision);
@@ -133,8 +136,8 @@ export class TablesService {
     const revision = await this.db.tx(async (c) => {
       if (dto.areaId) await this.requireActiveArea(c, actor.storeId, dto.areaId);
       const r = await c.query(
-        `UPDATE dining_tables SET name = COALESCE($3, name), capacity = COALESCE($4, capacity), area_id = COALESCE($5, area_id), layout_version = layout_version + 1, updated_at = now()
-          WHERE id=$1 AND store_id=$2 RETURNING id`, [id, actor.storeId, dto.name ?? null, dto.capacity ?? null, dto.areaId ?? null]);
+        `UPDATE dining_tables SET name = COALESCE($3, name), capacity = COALESCE($4, capacity), area_id = COALESCE($5, area_id), table_label = COALESCE($6, table_label), layout_version = layout_version + 1, updated_at = now()
+          WHERE id=$1 AND store_id=$2 RETURNING id`, [id, actor.storeId, dto.name ?? null, dto.capacity ?? null, dto.areaId ?? null, dto.label?.trim() ?? null]);
       if (!r.rowCount) throw notFound('Meja');
       const rev = await this.bumpRevision(c, actor.storeId);
       await this.audit.log(actor, actor.storeId, 'table.updated', 'dining_table', id, { ...dto }, c);

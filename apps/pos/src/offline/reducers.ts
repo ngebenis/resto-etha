@@ -13,9 +13,9 @@ export function recalc(o: Order, calc: Calc): Order {
   return { ...o, subtotal, discount, serviceAmount: t.serviceAmount, taxAmount: t.taxAmount, charges: t.charges, total: t.total, local: true };
 }
 
-export function newLocalOrder(id: string, tableId: string | null, tableNumber: number | null): Order {
+export function newLocalOrder(id: string, tableId: string | null, tableNumber: number | null, tableLabel?: string | null): Order {
   return {
-    id, orderNo: `LOKAL-${id.slice(0, 4).toUpperCase()}`, tableId, tableNumber, status: 'OPEN', guestCount: null, note: null,
+    id, orderNo: `LOKAL-${id.slice(0, 4).toUpperCase()}`, tableId, tableNumber, tableLabel: tableLabel ?? (tableNumber != null ? String(tableNumber) : null), status: 'OPEN', guestCount: null, note: null,
     subtotal: 0, discount: 0, serviceAmount: 0, taxAmount: 0, total: 0, charges: [], refundedAmount: 0, version: 0,
     items: [], payments: [], refunds: [], local: true,
   };

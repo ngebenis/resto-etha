@@ -67,7 +67,7 @@ function Board() {
         {tickets.map((t) => (
           <section key={t.id} className={`flex w-80 shrink-0 flex-col rounded-2xl border-2 bg-slate-800 ${t.additional ? 'border-amber-400' : 'border-slate-600'}`}>
             <div className="flex items-baseline justify-between border-b border-slate-600 p-3">
-              <div><span className="text-3xl font-bold">Meja {t.tableNumber ?? '—'}</span>{t.additional && <span className="ml-2 rounded bg-amber-400 px-2 py-0.5 text-sm font-bold text-slate-900">TAMBAHAN #{t.batchNo}</span>}</div>
+              <div><span className="text-3xl font-bold">Meja {t.tableLabel ?? t.tableNumber ?? '—'}</span>{t.additional && <span className="ml-2 rounded bg-amber-400 px-2 py-0.5 text-sm font-bold text-slate-900">TAMBAHAN #{t.batchNo}</span>}</div>
               <span className="text-slate-300">{age(t.createdAt, now)}</span>
             </div>
             <ul className="flex-1 space-y-2 overflow-y-auto p-3">

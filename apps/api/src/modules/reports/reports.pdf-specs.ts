@@ -70,7 +70,7 @@ export function buildReportSpec(type: ReportPdfType, d: Data, meta: SpecMeta, op
       const tot = obj(d.totals);
       sections.push({ title: 'Ringkasan', cols: [t('label', 'Keterangan', 3), t('value', 'Nilai', 2)], rows: [
         { label: 'Order dibatalkan', value: tot.cancelledOrders, value$t: 'int' }, { label: 'Item dibatalkan', value: tot.cancelledItems, value$t: 'int' }, { label: 'Jumlah refund', value: tot.refunds, value$t: 'int' }, { label: 'Nilai refund', value: tot.refundAmount, value$t: 'money' }] });
-      sections.push({ title: 'Order dibatalkan', cols: [t('orderNo', 'No.'), i('tableNumber', 'Meja'), dtc('at', 'Waktu'), t('reason', 'Alasan', 2.4), t('byName', 'Oleh')], rows: rows(d.cancelledOrders) });
+      sections.push({ title: 'Order dibatalkan', cols: [t('orderNo', 'No.'), t('tableLabel', 'Meja'), dtc('at', 'Waktu'), t('reason', 'Alasan', 2.4), t('byName', 'Oleh')], rows: rows(d.cancelledOrders) });
       sections.push({ title: 'Item dibatalkan', cols: [t('orderNo', 'Order'), t('name', 'Item', 2), i('quantity', 'Qty'), m('value', 'Nilai'), t('reason', 'Alasan', 2), t('byName', 'Oleh'), dtc('at', 'Waktu')], rows: rows(d.cancelledItems) });
       sections.push({ title: 'Refund', cols: [t('orderNo', 'Order'), { key: 'method', header: 'Metode', type: 'method' }, m('amount', 'Nilai'), t('reason', 'Alasan', 2), t('byName', 'Oleh'), dtc('at', 'Waktu')], rows: rows(d.refunds) });
       if (d.note) notes.push(String(d.note));

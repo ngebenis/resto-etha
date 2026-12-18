@@ -80,7 +80,7 @@ export class KitchenService {
   async tickets(storeId: string, stationId?: string) {
     return (await this.db.query(
       `SELECT k.id, k.batch_no AS "batchNo", (k.batch_no > 1) AS additional, k.created_at AS "createdAt", k.station_id AS "stationId",
-              o.id AS "orderId", o.order_no AS "orderNo", t.table_number AS "tableNumber",
+              o.id AS "orderId", o.order_no AS "orderNo", t.table_number AS "tableNumber", t.table_label AS "tableLabel",
               json_agg(json_build_object('id', ki.id, 'orderItemId', i.id, 'name', i.product_name, 'quantity', i.quantity, 'note', i.note,
                        'status', ki.status, 'cancelReason', i.cancel_reason,
                        'modifiers', COALESCE((SELECT json_agg(m.name ORDER BY m.name) FROM order_item_modifiers m WHERE m.order_item_id = i.id), '[]'::json))
@@ -91,7 +91,7 @@ export class KitchenService {
          JOIN kitchen_ticket_items ki ON ki.ticket_id = k.id
          JOIN order_items i ON i.id = ki.order_item_id
         WHERE k.store_id = $1 AND ($2::uuid IS NULL OR k.station_id = $2)
-        GROUP BY k.id, o.id, t.table_number
+        GROUP BY k.id, o.id, t.table_number, t.table_label
        HAVING bool_or(ki.status IN ('NEW','PREPARING','READY') OR (ki.status = 'CANCELLED' AND ki.status_changed_at > now() - interval '15 minutes'))
         ORDER BY k.created_at, k.id`, [storeId, stationId ?? null])).rows;
   }

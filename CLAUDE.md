@@ -252,7 +252,7 @@ Jangan mengubah order yang sudah dibayar secara langsung. Koreksi transaksi haru
 
 ### 5.4 Floor Plan / Visualisasi Meja
 
-Jumlah awal meja: **17 meja**, nomor 1 sampai 17. Jumlah harus dapat ditambah atau dinonaktifkan dari admin/manager.
+Jumlah awal meja: **38 slot** (denah owner: 1, 2A–15B, 16, 17A/17B, 1T–6T; lihat `docs/floor-plan.md`). Jumlah harus dapat ditambah atau dinonaktifkan dari admin/manager.
 
 Tampilan:
 - Denah meja visual, bukan hanya tabel daftar.
@@ -886,7 +886,7 @@ Laporkan test yang benar-benar dijalankan beserta hasilnya. Jangan mengarang has
 Seed awal yang disepakati:
 - Store: Resto Etha.
 - Area: Area Utama.
-- Meja: 1–17.
+- Meja: 38 slot berlabel (lihat `docs/floor-plan.md`).
 - Kitchen station: Dapur Utama.
 - Unit ukur dasar dapat disiapkan sebagai master data.
 - Role awal sesuai bagian Authentication.
@@ -984,7 +984,7 @@ Kerjakan secara berurutan. Setiap fase harus menghasilkan aplikasi yang dapat di
 - Seed demo.
 
 ### Fase 3 — Floor Plan dan POS inti
-- Denah meja 1–17.
+- Denah meja (38 slot, label A/B).
 - Mode transaksi dan mode edit layout.
 - Drag-and-drop touch-friendly.
 - Simpan layout ke PostgreSQL.

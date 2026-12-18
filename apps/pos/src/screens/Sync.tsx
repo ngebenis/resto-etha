@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { DiningTable, Layout } from '@resto/api-client';
+import { tableText } from '@resto/shared';
 import { useApp } from '../lib/store';
 import { Modal } from '../lib/ui';
 import { loadLayout } from '../offline/data';
@@ -41,7 +42,7 @@ export function SyncModal({ onClose }: { onClose: () => void }) {
     const all = await outboxAll();
     setRows(all);
     const n: Record<string, string> = {};
-    for (const id of new Set(all.map((r) => r.order_id))) { const o = await getOrder(id); n[id] = o ? `Meja ${o.tableNumber ?? '-'} · ${o.orderNo}` : id.slice(0, 8); }
+    for (const id of new Set(all.map((r) => r.order_id))) { const o = await getOrder(id); n[id] = o ? `Meja ${tableText(o) ?? '-'} · ${o.orderNo}` : id.slice(0, 8); }
     setNames(n);
   }, []);
   useEffect(() => { void load(); }, [load, tick, sync.pending, sync.problems]);
@@ -85,7 +86,7 @@ export function SyncModal({ onClose }: { onClose: () => void }) {
             )}
             {pickFor === oid && (
               <div className="mt-2 grid grid-cols-6 gap-2">
-                {tables.map((t) => <button key={t.id} className="btn btn-ghost !min-h-12" onClick={() => void changeOrderTable(oid, t.id, t.tableNumber).then(() => setPickFor(null)).catch((e) => notify(e.message, 'err'))}>{t.tableNumber}</button>)}
+                {tables.map((t) => <button key={t.id} className="btn btn-ghost !min-h-12" onClick={() => void changeOrderTable(oid, t.id, t.tableNumber, t.tableLabel).then(() => setPickFor(null)).catch((e) => notify(e.message, 'err'))}>{t.tableNumber}</button>)}
                 {tables.length === 0 && <span className="col-span-6 text-slate-500">Tidak ada meja kosong.</span>}
               </div>
             )}

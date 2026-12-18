@@ -11,6 +11,7 @@
     "db:rollback": "tsx src/db/cli.ts down",
     "db:seed": "tsx src/db/cli.ts seed",
     "db:reset": "tsx src/db/cli.ts reset",
+    "db:apply-layout": "tsx src/db/cli.ts apply-layout",
     "test": "jest --runInBand"
   },
   "dependencies": {

@@ -98,7 +98,7 @@ export class ReportsService {
   async voids(storeId: string, r: Range) {
     const base = `WITH s AS (SELECT timezone AS tz FROM stores WHERE id=$1)`;
     const cancelledOrders = (await this.db.query(
-      `${base} SELECT o.id, o.order_no AS "orderNo", t.table_number AS "tableNumber", o.closed_at AS "at", ev.payload->>'reason' AS reason, u.full_name AS "byName",
+      `${base} SELECT o.id, o.order_no AS "orderNo", t.table_number AS "tableNumber", t.table_label AS "tableLabel", o.closed_at AS "at", ev.payload->>'reason' AS reason, u.full_name AS "byName",
               COALESCE((SELECT sum(i.line_total) FROM order_items i WHERE i.order_id=o.id AND i.status='CANCELLED'),0) AS value
          FROM orders o CROSS JOIN s LEFT JOIN dining_tables t ON t.id=o.table_id
          LEFT JOIN LATERAL (SELECT payload, actor_user_id FROM order_events WHERE order_id=o.id AND event_type='ORDER_CANCELLED' ORDER BY id DESC LIMIT 1) ev ON true LEFT JOIN users u ON u.id=ev.actor_user_id

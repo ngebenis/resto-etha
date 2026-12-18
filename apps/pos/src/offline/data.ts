@@ -153,7 +153,7 @@ export async function openTable(t: DiningTable): Promise<string> {
   }
   const me = useApp.getState().me;
   if (!me) throw new Error('Belum login');
-  const order = newLocalOrder(id, t.id, t.tableNumber);
+  const order = newLocalOrder(id, t.id, t.tableNumber, t.tableLabel);
   const row = await enqueueRow({ operation_type: 'ORDER_OPEN', entity_id: id, order_id: id, payload: { id, tableId: t.id } }, me.id);
   await saveMutation(order, row);
   await refreshCounts();

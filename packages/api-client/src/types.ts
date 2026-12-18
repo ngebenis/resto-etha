@@ -14,6 +14,8 @@ export interface Me {
 export interface DiningTable {
   id: string;
   tableNumber: number;
+  /** Label tampil, mis. "2A", "1T". */
+  tableLabel: string;
   name: string | null;
   areaId: string;
   capacity: number | null;
@@ -103,6 +105,7 @@ export interface Order {
   orderNo: string;
   tableId: string | null;
   tableNumber: number | null;
+  tableLabel?: string | null;
   status: OrderStatus;
   guestCount: number | null;
   note: string | null;
@@ -134,6 +137,7 @@ export interface OrderSummary {
   id: string;
   orderNo: string;
   tableNumber: number | null;
+  tableLabel?: string | null;
   status: OrderStatus;
   total: number;
   refundedAmount: number;
@@ -173,5 +177,6 @@ export interface KitchenTicket {
   orderId: string;
   orderNo: string;
   tableNumber: number | null;
+  tableLabel?: string | null;
   items: KitchenTicketItem[];
 }
