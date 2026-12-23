@@ -5,7 +5,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 // sebagai mixed content. Konsekuensinya lalu lintas LAN tidak terenkripsi sampai TLS di LAN diputuskan (docs/android.md).
 const config: CapacitorConfig = {
   appId: 'id.restoetha.pos',
-  appName: 'Resto Etha POS',
+  appName: 'Santiga POS',
   webDir: 'dist',
   server: { androidScheme: 'http', cleartext: true },
   android: { allowMixedContent: false },
