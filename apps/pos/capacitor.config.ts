@@ -4,8 +4,8 @@ import type { CapacitorConfig } from '@capacitor/cli';
 // androidScheme "http": halaman bersumber dari http://localhost, sehingga memanggil API http:// di LAN tidak diblokir
 // sebagai mixed content. Konsekuensinya lalu lintas LAN tidak terenkripsi sampai TLS di LAN diputuskan (docs/android.md).
 const config: CapacitorConfig = {
-  appId: 'id.restoetha.pos',
-  appName: 'Santiga POS',
+  appId: 'id.santigaseafood.pos',
+  appName: 'Santiga Seafood Abeng',
   webDir: 'dist',
   server: { androidScheme: 'http', cleartext: true },
   android: { allowMixedContent: false },

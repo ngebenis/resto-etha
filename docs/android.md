@@ -1,6 +1,6 @@
 # Aplikasi Android (Capacitor) untuk tablet kasir
 
-Aplikasi `apps/pos` dibungkus Capacitor 8 (`apps/pos/android`, appId `id.restoetha.pos`). Bundel web ikut di dalam APK; API tetap di server restoran lewat LAN. Capacitor 8 dipilih karena CLI versi 9 butuh Node 24 sedangkan proyek memakai Node 22.
+Aplikasi `apps/pos` dibungkus Capacitor 8 (`apps/pos/android`, appId `id.santigaseafood.pos`). Bundel web ikut di dalam APK; API tetap di server restoran lewat LAN. Capacitor 8 dipilih karena CLI versi 9 butuh Node 24 sedangkan proyek memakai Node 22.
 
 ## Build APK debug
 Butuh JDK 21 dan Android SDK (platform 36, build-tools 36.0.0; `ANDROID_HOME` atau `apps/pos/android/local.properties` berisi `sdk.dir=...`, file itu tidak di-commit).
@@ -60,4 +60,4 @@ Catatan: kode belum di-minify (`minifyEnabled false`); web bundle tetap terbaca 
 `@capacitor/filesystem` dan `@capacitor/share` dipakai untuk ekspor laporan (`apps/pos/src/lib/saveFile.ts`). Wajib `npx cap sync android` setelah menambah plugin. File ke direktori cache lalu lembar Bagikan; belum diuji di perangkat nyata.
 
 ## Ikon dan splash
-Ikon peluncur (termasuk adaptif dan bulat) dan splash memakai logo Santiga Seafood Abeng di latar putih; berkas PNG ada di `apps/pos/android/app/src/main/res/{mipmap-*,drawable*}`. Aplikasi perlu dibangun ulang dan dipasang ulang agar ikon baru muncul. Nama aplikasi di peluncur: "Santiga POS" (`strings.xml` dan `capacitor.config.ts`; appId tidak berubah, jadi pemasangan ulang menimpa aplikasi lama).
+Ikon peluncur (termasuk adaptif dan bulat) dan splash memakai logo Santiga Seafood Abeng di latar putih; berkas PNG ada di `apps/pos/android/app/src/main/res/{mipmap-*,drawable*}`. Aplikasi perlu dibangun ulang dan dipasang ulang agar ikon baru muncul. Nama aplikasi di peluncur: "Santiga Seafood Abeng" (`strings.xml` dan `capacitor.config.ts`). appId diganti dari `id.restoetha.pos` menjadi `id.santigaseafood.pos` (belum ada APK yang dipasang di tablet saat penggantian): APK baru terpasang sebagai aplikasi BARU, bukan menimpa yang lama, dan data lokal (IndexedDB) aplikasi lama tidak ikut. Hapus aplikasi lama bila ada. Ganti appId lagi nanti akan berdampak sama.

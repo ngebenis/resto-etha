@@ -1,4 +1,4 @@
-package id.restoetha.pos;
+package id.santigaseafood.pos;
 
 import android.os.Bundle;
 

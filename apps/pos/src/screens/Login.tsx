@@ -58,7 +58,7 @@ export function Login() {
       <form onSubmit={submit} className="card w-full max-w-sm space-y-4 p-6">
         <div>
           <img src="/logo.png" alt="Santiga Seafood Abeng" className="mb-2 h-16 w-auto" />
-          <h1 className="text-2xl font-bold">Resto Etha POS</h1>
+          <h1 className="text-2xl font-bold">Santiga Seafood Abeng — POS</h1>
           <p className="text-slate-500">Masuk untuk memulai</p>
         </div>
         <input className="w-full rounded-xl border border-slate-300 p-3 text-lg" placeholder="Username" autoCapitalize="none" autoComplete="username" value={u} onChange={(e) => setU(e.target.value)} />

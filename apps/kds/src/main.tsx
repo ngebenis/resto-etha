@@ -23,7 +23,7 @@ function Login() {
   return (
     <form className="mx-auto mt-24 w-full max-w-sm space-y-3 rounded-2xl bg-slate-800 p-6" onSubmit={async (e) => { e.preventDefault(); try { await login(u, p); } catch (x) { setErr(errMsg(x)); } }}>
       <img src="/logo.png" alt="Santiga Seafood Abeng" className="h-16 w-auto rounded-lg bg-white p-2" />
-      <h1 className="text-2xl font-bold">Resto Etha — Dapur</h1>
+      <h1 className="text-2xl font-bold">Santiga Seafood Abeng — Dapur</h1>
       <input className="w-full rounded-xl bg-white p-3 text-lg text-slate-900 placeholder:text-slate-500" placeholder="Username" value={u} onChange={(e) => setU(e.target.value)} autoCapitalize="none" />
       <input className="w-full rounded-xl bg-white p-3 text-lg text-slate-900 placeholder:text-slate-500" placeholder="Password" type="password" value={p} onChange={(e) => setP(e.target.value)} />
       {err && <p role="alert" className="text-red-300">⚠ {err}</p>}

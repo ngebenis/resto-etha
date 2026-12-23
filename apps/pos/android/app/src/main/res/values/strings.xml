@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Santiga POS</string>
-    <string name="title_activity_main">Santiga POS</string>
-    <string name="package_name">id.restoetha.pos</string>
-    <string name="custom_url_scheme">id.restoetha.pos</string>
+    <string name="app_name">Santiga Seafood Abeng</string>
+    <string name="title_activity_main">Santiga Seafood Abeng</string>
+    <string name="package_name">id.santigaseafood.pos</string>
+    <string name="custom_url_scheme">id.santigaseafood.pos</string>
 </resources>

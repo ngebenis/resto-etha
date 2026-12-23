@@ -12,10 +12,10 @@ def releaseSigningReady = releaseStoreFile && file(releaseStoreFile).exists() &&
         (ks('keyPassword', 'RESTO_KEY_PASSWORD') ?: ks('storePassword', 'RESTO_KEYSTORE_PASSWORD'))
 
 android {
-    namespace = "id.restoetha.pos"
+    namespace = "id.santigaseafood.pos"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "id.restoetha.pos"
+        applicationId "id.santigaseafood.pos"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode = (project.findProperty('appVersionCode') ?: '1').toInteger()

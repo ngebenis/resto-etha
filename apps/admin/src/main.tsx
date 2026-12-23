@@ -25,7 +25,7 @@ function Login() {
   return (
     <form className="card mx-auto mt-24 w-full max-w-sm space-y-3 p-6" onSubmit={async (e) => { e.preventDefault(); try { await login(u, p); } catch (x) { setErr(errMsg(x)); } }}>
       <img src="/logo.png" alt="Santiga Seafood Abeng" className="h-16 w-auto" />
-      <h1 className="text-2xl font-bold">Resto Etha — Admin</h1>
+      <h1 className="text-2xl font-bold">Santiga Seafood Abeng — Admin</h1>
       <input className="inp w-full" placeholder="Username" value={u} onChange={(e) => setU(e.target.value)} autoCapitalize="none" />
       <input className="inp w-full" placeholder="Password" type="password" value={p} onChange={(e) => setP(e.target.value)} />
       {err && <p role="alert" className="text-red-700">⚠ {err}</p>}
