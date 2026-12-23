@@ -58,3 +58,6 @@ Catatan: kode belum di-minify (`minifyEnabled false`); web bundle tetap terbaca 
 ## Plugin ekspor laporan
 
 `@capacitor/filesystem` dan `@capacitor/share` dipakai untuk ekspor laporan (`apps/pos/src/lib/saveFile.ts`). Wajib `npx cap sync android` setelah menambah plugin. File ke direktori cache lalu lembar Bagikan; belum diuji di perangkat nyata.
+
+## Ikon dan splash
+Ikon peluncur (termasuk adaptif dan bulat) dan splash memakai logo Santiga Seafood Abeng di latar putih; berkas PNG ada di `apps/pos/android/app/src/main/res/{mipmap-*,drawable*}`. Aplikasi perlu dibangun ulang dan dipasang ulang agar ikon baru muncul. Nama aplikasi di peluncur masih "Resto Etha POS" (`strings.xml` dan `capacitor.config.ts`).
