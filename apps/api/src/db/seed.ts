@@ -36,7 +36,7 @@ export async function seed(pool: Pool, cfg: AppConfig, log: (m: string) => void 
   try {
     await c.query('BEGIN');
     const store = (await c.query<{ id: string }>(
-      `INSERT INTO stores(code, name, timezone) VALUES ($1,'Resto Etha',$2)
+      `INSERT INTO stores(code, name, timezone) VALUES ($1,'Santiga Seafood Abeng',$2)
        ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name RETURNING id`, [STORE_CODE, cfg.timezone])).rows[0].id;
 
     for (const p of PERMISSIONS) {

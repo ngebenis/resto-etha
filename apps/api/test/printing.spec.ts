@@ -84,7 +84,7 @@ describe('cetak otomatis', () => {
     const [job] = await waitFor(async () => { const j = await jobsFor(orderId); return j.some((x) => x.kind === 'RECEIPT' && x.status === 'SENT') && j; });
     expect(job.isReprint).toBe(false);
     const t = fp.text();
-    expect(t).toContain('Resto Etha');
+    expect(t).toContain('Santiga Seafood Abeng');
     expect(t).toMatch(/TOTAL\s+Rp90\.000/);
     expect(t).toMatch(/Kembali\s+Rp5\.000/);
     await fp.stop();

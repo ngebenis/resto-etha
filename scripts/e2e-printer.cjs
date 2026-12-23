@@ -75,7 +75,7 @@ async function paidOrder(tok, tableNo) {
     await call(kas, 'POST', '/cash-sessions/open', { openingCash: 0 });
     await paidOrder(kas, 2);
     await until(() => /TOTAL\s+Rp55\.000/.test(fake.text()));
-    assert.ok(fake.text().includes('Resto Etha'));
+    assert.ok(fake.text().includes('Santiga Seafood Abeng'));
     log('pembayaran tunai Rp55.000 -> struk otomatis tercetak (TOTAL Rp55.000)');
 
     // cetak ulang dari UI
