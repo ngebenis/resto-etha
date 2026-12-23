@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit';
+import { REPORT_LOGO_PNG, REPORT_LOGO_RATIO } from './report-logo';
 import { formatRupiah, toPrintable } from '@resto/shared';
 
 /**
@@ -83,9 +84,11 @@ export function renderPdf(spec: PdfSpec, opt: RenderOptions = {}): Promise<Buffe
   };
 
   // Kepala dokumen
-  text('RESTO ETHA', M, M, { width: W, bold: true, size: 9 });
-  text(spec.title, M, M + 12, { width: W, bold: true, size: 16 });
-  text(`${spec.storeName}  |  ${spec.period}`, M, M + 34, { width: W, size: 9 });
+  const logoH = 38;
+  const headW = W - logoH * REPORT_LOGO_RATIO - 12; // teks kepala tidak boleh menimpa logo
+  doc.image(REPORT_LOGO_PNG, M + W - logoH * REPORT_LOGO_RATIO, M, { height: logoH }); // kanan atas; teks kepala tetap di kiri
+  text(spec.title, M, M + 12, { width: headW, bold: true, size: 16 });
+  text(`${spec.storeName}  |  ${spec.period}`, M, M + 34, { width: headW, size: 9 });
   text(`Dibuat ${spec.generatedAt} oleh ${spec.generatedBy}`, M, M + 46, { width: W, size: 8 });
   let y = M + 66;
 

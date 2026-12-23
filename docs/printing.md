@@ -57,3 +57,9 @@ Printer 80 mm tidak selalu mencetak 48 karakter per baris; ada model dengan kepa
 - **Kalibrasi:** cetak tes (atau *Tes langsung* untuk Bluetooth). Halaman tes memuat penggaris `1234567890...` selebar kolom yang sedang dipakai. Penggaris pecah jadi dua baris -> kolom terlalu besar, kecilkan. Penggaris berhenti jauh sebelum tepi kertas -> besarkan. Lalu cetak ulang sampai satu baris penuh pas.
 - Kolom hanya mengatur pemotongan teks; ukuran font printer tidak diubah.
 - Pekerjaan yang sudah antre memakai byte lama (snapshot saat dibuat); pengaturan baru berlaku untuk pekerjaan berikutnya.
+
+## Logo di struk dan PDF
+- **Struk pelanggan dan halaman tes** mencetak logo Santiga Seafood Abeng sebagai bitmap ESC/POS (`GS v 0`, dikirim per 96 baris). Ukuran 360 titik (58 mm) / 480 titik (80 mm); data di `packages/shared/src/logo.ts`. Tiket dapur tidak memakai logo.
+- **Belum diuji pada printer fisik.** Gunakan tombol "Tes cetak" (memuat logo) pada tiap printer sebelum dipakai. Bila logo tidak keluar atau muncul karakter acak, matikan: Admin → Printer → Ubah → hilangkan centang "Cetak logo" (kolom `printers.print_logo`, migrasi 0025). Struk tetap tercetak tanpa logo.
+- **PDF laporan** menampilkan logo di kanan atas setiap laporan (`reports/report-logo.ts`), diuji lewat render nyata.
+- Mengganti logo: ganti `apps/*/public/logo.png`, lalu bangun ulang bitmap `logo.ts` dan `report-logo.ts` (skrip pembuatnya ada di riwayat commit logo).

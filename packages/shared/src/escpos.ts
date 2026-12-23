@@ -1,5 +1,6 @@
 /** Pembuat byte ESC/POS (murni, tanpa dependensi) + layout struk pelanggan dan tiket dapur. */
 import { formatRupiah } from './money';
+import { RECEIPT_LOGO } from './logo';
 
 export type PaperWidth = 58 | 80;
 /** Jumlah karakter per baris dengan font A standar. Printer tertentu bisa berbeda; uji dengan model aktual. */
@@ -54,6 +55,18 @@ export class EscPos {
     }
     return this.bold(false).size(1).align('left');
   }
+  /** Cetak bitmap 1-bit (GS v 0), dikirim per pita 96 baris agar tidak melebihi buffer printer kecil. Diratakan sesuai align(). */
+  image(logo: { widthBytes: number; height: number; dataBase64: string }, align: 'left' | 'center' | 'right' = 'center') {
+    const bin = atob(logo.dataBase64); // atob tersedia di Node 16+ dan browser/WebView
+    this.align(align);
+    for (let y0 = 0; y0 < logo.height; y0 += 96) {
+      const h = Math.min(96, logo.height - y0);
+      this.raw(0x1d, 0x76, 0x30, 0x00, logo.widthBytes & 0xff, logo.widthBytes >> 8, h & 0xff, h >> 8);
+      for (let i = y0 * logo.widthBytes; i < (y0 + h) * logo.widthBytes; i++) this.bytes.push(bin.charCodeAt(i));
+    }
+    this.lines.push('[LOGO]');
+    return this.align('left');
+  }
   /** Kiri rata kiri, kanan rata kanan dalam satu baris; bila tidak muat, kiri dibungkus. */
   row(left: string, right: string) {
     const r = toPrintable(right);
@@ -89,10 +102,13 @@ export interface ReceiptData {
   refundedAmount?: number;
   /** Cetak ulang: struk diberi tanda SALINAN agar tidak dikira struk asli kedua. */
   copyNo?: number;
+  /** Cetak logo di kepala struk (default ya). Matikan per printer bila printer tidak mendukung bitmap. */
+  logo?: boolean;
 }
 
 export function renderReceipt(d: ReceiptData, width: PaperWidth, cols?: number | null): EscPos {
   const p = new EscPos(width, cols);
+  if (d.logo !== false) p.image(RECEIPT_LOGO[width]);
   p.text(d.storeName, { align: 'center', bold: true, size: 2 });
   if (d.copyNo) p.text(`*** SALINAN #${d.copyNo} - BUKAN STRUK ASLI ***`, { align: 'center', bold: true });
   p.hr();
@@ -148,9 +164,10 @@ export function renderKitchenTicket(d: KitchenTicketData, width: PaperWidth, col
  * Halaman tes + penggaris kalibrasi. Penggaris berisi tepat `kolom` karakter: bila printer memecahnya jadi dua baris,
  * kolom terlalu besar; bila baris berakhir jauh sebelum tepi kertas, kolom bisa diperbesar.
  */
-export function renderTestPage(printerName: string, width: PaperWidth, when: string, cols?: number | null): EscPos {
+export function renderTestPage(printerName: string, width: PaperWidth, when: string, cols?: number | null, logo = true): EscPos {
   const p = new EscPos(width, cols);
   const n = p.cols;
+  if (logo) p.image(RECEIPT_LOGO[width]);
   p.text('TES CETAK', { align: 'center', bold: true, size: 2 }).text(printerName, { align: 'center' });
   p.text(`Kertas ${width} mm / ${n} kolom${cols ? ' (diatur manual)' : ' (otomatis)'}`, { align: 'center' }).text(when, { align: 'center' }).hr();
   p.text('1234567890'.repeat(Math.ceil(n / 10)).slice(0, n)); // penggaris: harus tepat satu baris

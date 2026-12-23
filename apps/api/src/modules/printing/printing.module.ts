@@ -44,6 +44,7 @@ class PatchPrinterDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(65535) port?: number;
   @IsOptional() @Type(() => Number) @IsIn([58, 80]) paperWidthMm?: 58 | 80;
   @IsOptional() @IsBoolean() isActive?: boolean;
+  @IsOptional() @IsBoolean() printLogo?: boolean;
   /** Angka = atur manual; null = kembali otomatis dari lebar kertas. */
   @IsOptional() @ValidateIf((_o, v) => v !== null) @Type(() => Number) @IsInt() @Min(MIN_COLS) @Max(MAX_COLS) columns?: number | null;
 }
@@ -59,7 +60,7 @@ class ReprintDto {
   @IsString() @MinLength(3) @MaxLength(200) reason!: string;
 }
 
-const PRINTER_SQL = `SELECT p.id, p.name, p.role, p.transport, p.station_id AS "stationId", p.host, p.port, p.paper_width_mm AS "paperWidthMm", p.columns, COALESCE(p.columns, CASE p.paper_width_mm WHEN 58 THEN 32 ELSE 48 END) AS "effectiveColumns", p.is_active AS "isActive",
+const PRINTER_SQL = `SELECT p.id, p.name, p.role, p.transport, p.station_id AS "stationId", p.host, p.port, p.paper_width_mm AS "paperWidthMm", p.columns, p.print_logo AS "printLogo", COALESCE(p.columns, CASE p.paper_width_mm WHEN 58 THEN 32 ELSE 48 END) AS "effectiveColumns", p.is_active AS "isActive",
        p.owner_device_id AS "ownerDeviceId", d.name AS "ownerDeviceName"
   FROM printers p LEFT JOIN devices d ON d.id = p.owner_device_id`;
 const JOB_SQL = `SELECT j.id, j.kind, j.status, j.attempts, j.last_error AS "lastError", j.is_reprint AS "isReprint", j.reprint_reason AS "reprintReason",
@@ -158,15 +159,15 @@ export class PrintService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async receiptPrinter(storeId: string) {
-    return (await this.db.query<{ id: string; paper_width_mm: PaperWidth; columns: number | null }>(
-      `SELECT id, paper_width_mm, columns FROM printers WHERE store_id=$1 AND role='RECEIPT' AND is_active ORDER BY created_at, id LIMIT 1`, [storeId])).rows[0];
+    return (await this.db.query<{ id: string; paper_width_mm: PaperWidth; columns: number | null; print_logo: boolean }>(
+      `SELECT id, paper_width_mm, columns, print_logo FROM printers WHERE store_id=$1 AND role='RECEIPT' AND is_active ORDER BY created_at, id LIMIT 1`, [storeId])).rows[0];
   }
 
   /** Struk otomatis setelah pembayaran terverifikasi. Tanpa printer struk aktif: tidak ada yang dicetak (struk bisa dicetak ulang nanti). */
   async enqueueReceipt(storeId: string, orderId: string, paymentId: string) {
     const printer = await this.receiptPrinter(storeId);
     if (!printer) return;
-    const doc = renderReceipt(await this.receiptData(storeId, orderId, paymentId), printer.paper_width_mm, printer.columns);
+    const doc = renderReceipt({ ...(await this.receiptData(storeId, orderId, paymentId)), logo: printer.print_logo }, printer.paper_width_mm, printer.columns);
     await this.insertJob(this.db, { storeId, printerId: printer.id, kind: 'RECEIPT', orderId, paymentId, bytes: doc.toBytes(), preview: doc.plainText() });
     void this.processPending().catch(() => undefined);
   }
@@ -179,7 +180,7 @@ export class PrintService implements OnModuleInit, OnModuleDestroy {
     if (!st) throw notFound('Order');
     if (st.status !== 'PAID') throw conflict('ORDER_NOT_PAID', 'Struk hanya untuk order yang sudah dibayar');
     const copyNo = ((await this.db.query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM print_jobs WHERE order_id=$1 AND kind='RECEIPT' AND is_reprint`, [dto.orderId])).rows[0].n) + 1;
-    const doc = renderReceipt(await this.receiptData(a.storeId, dto.orderId, null, copyNo), printer.paper_width_mm, printer.columns);
+    const doc = renderReceipt({ ...(await this.receiptData(a.storeId, dto.orderId, null, copyNo)), logo: printer.print_logo }, printer.paper_width_mm, printer.columns);
     const id = await this.db.tx(async (c) => {
       const jid = await this.insertJob(c, { storeId: a.storeId, printerId: printer.id, kind: 'RECEIPT', orderId: dto.orderId, bytes: doc.toBytes(), preview: doc.plainText(), reprintReason: dto.reason, by: a.id });
       await this.audit.log(a, a.storeId, 'print.receipt_reprinted', 'order', dto.orderId, { jobId: jid, copyNo, reason: dto.reason }, c);
@@ -190,9 +191,9 @@ export class PrintService implements OnModuleInit, OnModuleDestroy {
   }
 
   async testPrint(a: Actor, printerId: string) {
-    const p = (await this.db.query<{ id: string; name: string; paper_width_mm: PaperWidth; columns: number | null }>('SELECT id, name, paper_width_mm, columns FROM printers WHERE id=$1 AND store_id=$2', [printerId, a.storeId])).rows[0];
+    const p = (await this.db.query<{ id: string; name: string; paper_width_mm: PaperWidth; columns: number | null; print_logo: boolean }>('SELECT id, name, paper_width_mm, columns, print_logo FROM printers WHERE id=$1 AND store_id=$2', [printerId, a.storeId])).rows[0];
     if (!p) throw notFound('Printer');
-    const doc = renderTestPage(p.name, p.paper_width_mm, await this.fmtTime(this.db, a.storeId), p.columns);
+    const doc = renderTestPage(p.name, p.paper_width_mm, await this.fmtTime(this.db, a.storeId), p.columns, p.print_logo);
     const id = await this.db.tx(async (c) => {
       const jid = await this.insertJob(c, { storeId: a.storeId, printerId: p.id, kind: 'TEST', bytes: doc.toBytes(), preview: doc.plainText(), reprintReason: 'tes cetak', by: a.id });
       await this.audit.log(a, a.storeId, 'print.test', 'printer', p.id, { jobId: jid }, c);
@@ -363,9 +364,9 @@ export class PrintingController {
         `UPDATE printers SET name=COALESCE($3,name), station_id=COALESCE($4,station_id), host=CASE WHEN transport='LAN' THEN COALESCE($5,host) ELSE host END,
                 port=CASE WHEN transport='LAN' THEN COALESCE($6,port) ELSE port END,
                 paper_width_mm=COALESCE($7,paper_width_mm), is_active=COALESCE($8,is_active),
-                columns=CASE WHEN $9::boolean THEN $10::integer ELSE columns END, updated_at=now() WHERE id=$1 AND store_id=$2 RETURNING id`,
+                columns=CASE WHEN $9::boolean THEN $10::integer ELSE columns END, print_logo=COALESCE($11,print_logo), updated_at=now() WHERE id=$1 AND store_id=$2 RETURNING id`,
         [id, a.storeId, dto.name?.trim() ?? null, dto.stationId ?? null, dto.host ?? null, dto.port ?? null, dto.paperWidthMm ?? null, dto.isActive ?? null,
-         dto.columns !== undefined, dto.columns ?? null]);
+         dto.columns !== undefined, dto.columns ?? null, dto.printLogo ?? null]);
       if (!r.rows[0]) throw notFound('Printer');
       await this.audit.log(a, a.storeId, 'printer.updated', 'printer', id, { ...dto }, c);
       return (await c.query(`${PRINTER_SQL} WHERE p.id=$1`, [id])).rows[0];

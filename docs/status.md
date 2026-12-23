@@ -26,4 +26,4 @@
 
 **Menu resmi:** 89 produk Santiga Seafood Abeng dari lembar menu owner (`menu-official.ts`, `npm run db:apply-menu -- --yes`). Item per ons/per ekor diberi nama "(per ons)"/"(per ekor)"; varian Goreng/Kuah dan Hangat/Es dipecah jadi produk terpisah. Kepiting: harga kosong (0) dan Habis sampai owner mengisi. Resep/BOM tetap kosong sampai data resmi.
 
-**Logo:** logo Santiga Seafood Abeng (`apps/{pos,admin,kds}/public/logo.png`, latar transparan; `icon-512.png` untuk favicon) tampil di login dan header POS/Admin/KDS. Belum diterapkan: ikon aplikasi APK, struk cetak (ESC/POS), dan PDF laporan; nama toko pada struk/laporan kini "Santiga Seafood Abeng" (migrasi 0024, hanya mengubah nama bawaan).
+**Logo:** logo Santiga Seafood Abeng (`apps/{pos,admin,kds}/public/logo.png`, latar transparan; `icon-512.png` untuk favicon) tampil di login dan header POS/Admin/KDS. Struk cetak (bisa dimatikan per printer, belum diuji di printer fisik) dan PDF laporan juga memuat logo (docs/printing.md). Belum diterapkan: ikon aplikasi APK; nama toko pada struk/laporan kini "Santiga Seafood Abeng" (migrasi 0024, hanya mengubah nama bawaan).

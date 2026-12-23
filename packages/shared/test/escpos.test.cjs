@@ -75,3 +75,19 @@ test('jumlah kolom per printer menimpa nilai otomatis; di luar batas diabaikan',
   const struk = renderReceipt({ ...base, payment: { method: 'CASH', tendered: 100000, change: 5000 } }, 80, 31).plainText().split('\n');
   assert.ok(struk.every((l) => l.length <= 31), 'tidak ada baris struk melebihi 31 kolom');
 });
+
+test('logo: struk memuat perintah bitmap GS v 0 lengkap dan bisa dimatikan', () => {
+  const { RECEIPT_LOGO } = require('../dist/cjs/index.js');
+  const pay = { method: 'CASH', tendered: 100000, change: 5000 };
+  for (const w of [58, 80]) {
+    const L = RECEIPT_LOGO[w];
+    const with_ = renderReceipt({ ...base, payment: pay }, w).toBytes();
+    const without = renderReceipt({ ...base, payment: pay, logo: false }, w).toBytes();
+    assert.equal(with_.length - without.length, L.height * L.widthBytes + Math.ceil(L.height / 96) * 8 + 6); // + ESC a (rata tengah) dan ESC a (kembali kiri)
+    assert.ok(L.widthBytes * 8 <= (w === 58 ? 384 : 576));
+    let cmds = 0; let rows = 0;
+    for (let i = 0; i < with_.length - 7; i++) if (with_[i] === 0x1d && with_[i + 1] === 0x76 && with_[i + 2] === 0x30 && with_[i + 3] === 0 && with_[i + 4] === L.widthBytes) { cmds++; rows += with_[i + 6] + (with_[i + 7] << 8); }
+    assert.equal(cmds, Math.ceil(L.height / 96)); assert.equal(rows, L.height);
+    assert.ok(Array.from(L.dataBase64 ? Buffer.from(L.dataBase64, 'base64') : []).some((b) => b !== 0), 'bitmap tidak kosong');
+  }
+});

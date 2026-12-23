@@ -90,6 +90,27 @@ describe('cetak otomatis', () => {
     await fp.stop();
   });
 
+  it('struk memuat logo bitmap (GS v 0) secara bawaan dan tidak memuatnya bila dimatikan per printer', async () => {
+    const GS_V_0 = '\x1dv0\x00';
+    const fp = await new FakePrinter().start();
+    const id = (await addPrinter({ name: 'Kasir', role: 'RECEIPT', port: fp.port })).body.data.id as string;
+    expect((await manager.get('/printers')).body.data.find((x: { id: string }) => x.id === id).printLogo).toBe(true);
+    const a = await orderReadyToPay();
+    await payCash(a.orderId, a.total);
+    await waitFor(async () => (await jobsFor(a.orderId)).some((x) => x.kind === 'RECEIPT' && x.status === 'SENT'));
+    expect(fp.text()).toContain(GS_V_0);
+    expect((await manager.patch(`/printers/${id}`, { printLogo: false })).status).toBe(200);
+    expect((await manager.get('/printers')).body.data.find((x: { id: string }) => x.id === id).printLogo).toBe(false);
+    const before = fp.text().length;
+    const b = await orderReadyToPay();
+    await payCash(b.orderId, b.total);
+    await waitFor(async () => (await jobsFor(b.orderId)).some((x) => x.kind === 'RECEIPT' && x.status === 'SENT'));
+    const second = fp.text().slice(before);
+    expect(second).toContain('Santiga Seafood Abeng');
+    expect(second).not.toContain(GS_V_0);
+    await fp.stop();
+  });
+
   it('tiket dapur tercetak saat kirim ke dapur; item tambahan tercetak sebagai TAMBAHAN #2', async () => {
     const fp = await new FakePrinter().start();
     await addPrinter({ name: 'Dapur', role: 'KITCHEN', stationId: await stationId(), port: fp.port });
