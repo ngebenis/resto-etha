@@ -72,7 +72,7 @@ export default function App() {
   return (
     <div className="flex h-full flex-col">
       <header className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-2">
-        <strong className="mr-2 text-lg">Resto Etha</strong>
+        <img src="/logo.png" alt="Santiga Seafood Abeng" className="mr-2 h-9 w-auto" />
         <ConnBadge />
         <SyncBadge onClick={() => setSyncOpen(true)} />
         <span className="ml-auto text-sm text-slate-600">{me.fullName}</span>

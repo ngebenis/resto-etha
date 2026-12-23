@@ -22,6 +22,7 @@ function Login() {
   const [err, setErr] = useState('');
   return (
     <form className="mx-auto mt-24 w-full max-w-sm space-y-3 rounded-2xl bg-slate-800 p-6" onSubmit={async (e) => { e.preventDefault(); try { await login(u, p); } catch (x) { setErr(errMsg(x)); } }}>
+      <img src="/logo.png" alt="Santiga Seafood Abeng" className="h-16 w-auto rounded-lg bg-white p-2" />
       <h1 className="text-2xl font-bold">Resto Etha — Dapur</h1>
       <input className="w-full rounded-xl bg-white p-3 text-lg text-slate-900 placeholder:text-slate-500" placeholder="Username" value={u} onChange={(e) => setU(e.target.value)} autoCapitalize="none" />
       <input className="w-full rounded-xl bg-white p-3 text-lg text-slate-900 placeholder:text-slate-500" placeholder="Password" type="password" value={p} onChange={(e) => setP(e.target.value)} />
@@ -52,6 +53,7 @@ function Board() {
   return (
     <div className="flex h-full flex-col">
       <header className="flex items-center gap-3 border-b border-slate-700 px-4 py-2">
+        <img src="/logo.png" alt="Santiga Seafood Abeng" className="h-8 w-auto rounded bg-white px-2 py-1" />
         <strong className="text-xl">{stationId ? (stationName ?? 'Stasiun') : 'Semua stasiun'}</strong>
         {stations.length > 1 && (
           <div role="tablist" aria-label="Stasiun dapur" className="flex gap-2">

@@ -57,6 +57,7 @@ export function Login() {
     <div className="flex h-full items-center justify-center p-4">
       <form onSubmit={submit} className="card w-full max-w-sm space-y-4 p-6">
         <div>
+          <img src="/logo.png" alt="Santiga Seafood Abeng" className="mb-2 h-16 w-auto" />
           <h1 className="text-2xl font-bold">Resto Etha POS</h1>
           <p className="text-slate-500">Masuk untuk memulai</p>
         </div>

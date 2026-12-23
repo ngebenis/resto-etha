@@ -24,6 +24,7 @@ function Login() {
   const [u, setU] = useState(''); const [p, setP] = useState(''); const [err, setErr] = useState('');
   return (
     <form className="card mx-auto mt-24 w-full max-w-sm space-y-3 p-6" onSubmit={async (e) => { e.preventDefault(); try { await login(u, p); } catch (x) { setErr(errMsg(x)); } }}>
+      <img src="/logo.png" alt="Santiga Seafood Abeng" className="h-16 w-auto" />
       <h1 className="text-2xl font-bold">Resto Etha — Admin</h1>
       <input className="inp w-full" placeholder="Username" value={u} onChange={(e) => setU(e.target.value)} autoCapitalize="none" />
       <input className="inp w-full" placeholder="Password" type="password" value={p} onChange={(e) => setP(e.target.value)} />
@@ -60,7 +61,7 @@ function Shell() {
   return (
     <div className="flex h-full flex-col">
       <header className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-4 py-2">
-        <strong className="mr-4 text-lg">Resto Etha Admin</strong>
+        <img src="/logo.png" alt="Santiga Seafood Abeng" className="mr-3 h-9 w-auto" /><strong className="mr-4 text-lg">Admin</strong>
         <nav className="flex gap-1" role="tablist">{tabs.map((t) => <button key={t[0]} role="tab" aria-selected={cur?.[0] === t[0]} className={`btn ${cur?.[0] === t[0] ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab(t[0])}>{t[1]}</button>)}</nav>
         <span className="ml-auto text-sm text-slate-600">{me?.fullName}</span>
         <button className="btn btn-ghost" onClick={() => logout()}>Keluar</button>
