@@ -16,6 +16,7 @@
 | Capacitor/APK | ✅ sebagian | APK **debug** berhasil dibuild (Capacitor 8, `npm run android:apk`), alamat server diatur di layar login, `http://localhost` masuk `CORS_ORIGINS`. **Belum diuji di tablet/emulator nyata, pipeline APK rilis bertanda tangan siap dan teruji dengan keystore uji, tetapi keystore produksi milik owner belum dibuat, LAN masih HTTP** — lihat `docs/android.md` |
 
 ## Langkah logis berikutnya
+0. Uji perangkat: ikuti `docs/daftar-periksa-uji-perangkat.md` (tablet, printer, offline, cadangan).
 1. Konfirmasi asumsi di `docs/architecture.md` + data resmi menu/harga/pajak.
 2. Uji printer fisik (cetak tes, lebar kolom, pemotong) lalu bungkus POS dengan Capacitor dan uji offline di tablet Android nyata (termasuk apakah IndexedDB WebView cukup, atau pindah ke SQLite).
 3. Admin dashboard (user/role, menu, laporan) + approval supervisor.
